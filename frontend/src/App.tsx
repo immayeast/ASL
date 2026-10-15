@@ -4,10 +4,12 @@ import { AboutPage } from './pages/AboutPage'
 import { EvaluationPage } from './pages/EvaluationPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { InterpretPage } from './pages/InterpretPage'
+import { LivePage } from './pages/LivePage'
 import { TeachPage } from './pages/TeachPage'
 
 const ROUTES = [
   { path: '/', label: 'Interpret' },
+  { path: '/live', label: 'Live' },
   { path: '/history', label: 'History' },
   { path: '/evaluation', label: 'Evaluation' },
   { path: '/teach', label: 'Teach' },
@@ -70,6 +72,7 @@ export default function App() {
           </p>
         )}
         {current.path === '/' && <InterpretPage system={system} />}
+        {current.path === '/live' && <LivePage />}
         {current.path === '/history' && <HistoryPage />}
         {current.path === '/evaluation' && <EvaluationPage />}
         {current.path === '/teach' && <TeachPage system={system} onTrained={refresh} />}

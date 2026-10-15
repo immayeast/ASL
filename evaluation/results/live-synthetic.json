@@ -1,0 +1,1337 @@
+{
+ "summary": {
+  "streams": 36,
+  "signs": 126,
+  "model_version": "synthetic-20261015170309",
+  "segmented_correctly": 0.9444,
+  "extra_segments_per_stream": 0.167,
+  "utterance_end_correct": 0.8889,
+  "caption_correct_and_accepted": 0.5794,
+  "caption_wrong_but_accepted": 0.1429,
+  "caption_uncertain": 0.1508,
+  "caption_unrecognized_or_missed": 0.127,
+  "caption_delay_after_sign_ms_p50": 850.0,
+  "compute_per_frame_ms_p95": 2.71,
+  "by_fps": {
+   "30": 0.619,
+   "15": 0.5952,
+   "10": 0.5238
+  }
+ },
+ "streams": [
+  {
+   "fps": 30.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "PLEASE",
+     "segmented": true,
+     "caption": "PLEASE",
+     "status": "accepted",
+     "delay_ms": 566.6666666666692
+    },
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 599.9999999999945
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 600.0000000000036
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.08556599999565151,
+   "compute_ms_p95": 2.4598599999876574
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 1066.6666666666642
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "SORRY",
+     "status": "unrecognized",
+     "delay_ms": 1466.6666666666733
+    },
+    {
+     "label": "NAME",
+     "segmented": false,
+     "caption": "SORRY",
+     "status": "unrecognized",
+     "delay_ms": -800.0000000000036
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "WATER",
+     "status": "unrecognized",
+     "delay_ms": 199.99999999999818
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 0,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.09911000000784043,
+   "compute_ms_p95": 2.7126422500089116
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 800.0
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "EAT",
+     "status": "accepted",
+     "delay_ms": 900.0
+    },
+    {
+     "label": "SORRY",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 1000.0
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.09515349995581346,
+   "compute_ms_p95": 2.2576656999262923
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "NAME",
+     "segmented": true,
+     "caption": "NAME",
+     "status": "unrecognized",
+     "delay_ms": 700.0000000000032
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "uncertain",
+     "delay_ms": 766.6666666666597
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "WATER",
+     "status": "accepted",
+     "delay_ms": 733.3333333333403
+    },
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "uncertain",
+     "delay_ms": 733.3333333333467
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.060756000038963975,
+   "compute_ms_p95": 1.7036037500588463
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 1066.6666666666642
+    },
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "unrecognized",
+     "delay_ms": 1200.0000000000055
+    },
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "accepted",
+     "delay_ms": 1333.3333333333358
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 0,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.06681999991542398,
+   "compute_ms_p95": 2.0110515999704144
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "WATER",
+     "status": "uncertain",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 1200.0
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 1300.0
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.09120499998971354,
+   "compute_ms_p95": 1.9680996000602133
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "HELLO",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "uncertain",
+     "delay_ms": 833.3333333333258
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "EAT",
+     "status": "accepted",
+     "delay_ms": 800.0000000000127
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.0713939999741342,
+   "compute_ms_p95": 0.6129964000137956
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 933.3333333333312
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 933.3333333333312
+    },
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "HELLO",
+     "status": "accepted",
+     "delay_ms": 866.6666666666588
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.0974569999243613,
+   "compute_ms_p95": 2.344582399985029
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "YES",
+     "status": "uncertain",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.10358399993037892,
+   "compute_ms_p95": 2.383615599978839
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": -899.9999999999998
+    },
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "HELLO",
+     "status": "uncertain",
+     "delay_ms": 899.9999999999918
+    },
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 1033.3333333333312
+    },
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 766.6666666666806
+    }
+   ],
+   "segments": 5,
+   "extra_segments": 1,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07440899992161576,
+   "compute_ms_p95": 1.975070000071355
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 733.3333333333317
+    },
+    {
+     "label": "SORRY",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "HELLO",
+     "status": "accepted",
+     "delay_ms": 866.666666666667
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.09336699997675169,
+   "compute_ms_p95": 2.5029515000483116
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "NAME",
+     "segmented": true,
+     "caption": "NAME",
+     "status": "unrecognized",
+     "delay_ms": 800.0
+    },
+    {
+     "label": "SORRY",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 900.0
+    },
+    {
+     "label": "PLEASE",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "uncertain",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.14363899998670604,
+   "compute_ms_p95": 2.600676899970722
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "HELLO",
+     "status": "accepted",
+     "delay_ms": 833.3333333333258
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 800.0
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.0824300000203948,
+   "compute_ms_p95": 1.2487955999858658
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 866.6666666666647
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "EAT",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 799.9999999999991
+    },
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 866.6666666666588
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.08883999998943182,
+   "compute_ms_p95": 2.3797090000698513
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "NAME",
+     "segmented": true,
+     "caption": "NAME",
+     "status": "unrecognized",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 1200.0
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.1401439999426657,
+   "compute_ms_p95": 2.6039649999347603
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "uncertain",
+     "delay_ms": 766.6666666666702
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 833.3333333333258
+    },
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": -633.3333333333285
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "uncertain",
+     "delay_ms": 800.0000000000146
+    }
+   ],
+   "segments": 5,
+   "extra_segments": 1,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07193199996891053,
+   "compute_ms_p95": 0.32689250004977294
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 866.6666666666649
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 1066.6666666666688
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.0734960000272622,
+   "compute_ms_p95": 2.0244059999754427
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 1000.0
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.08411099997829297,
+   "compute_ms_p95": 1.8191237999189978
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 700.0000000000032
+    },
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 799.9999999999927
+    },
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 799.9999999999964
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.06180900004437717,
+   "compute_ms_p95": 1.737486050029694
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "uncertain",
+     "delay_ms": 1066.6666666666642
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "unrecognized",
+     "delay_ms": 1466.6666666666733
+    },
+    {
+     "label": "HELP",
+     "segmented": false,
+     "caption": "BATHROOM",
+     "status": "unrecognized",
+     "delay_ms": -800.0000000000036
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "unrecognized",
+     "delay_ms": 333.3333333333303
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07967649997908666,
+   "compute_ms_p95": 2.0720534499673704
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "YES",
+     "status": "uncertain",
+     "delay_ms": 1000.0
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "unrecognized",
+     "delay_ms": 1300.0
+    },
+    {
+     "label": "NAME",
+     "segmented": false,
+     "caption": null,
+     "status": null,
+     "delay_ms": null
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.08013199999368226,
+   "compute_ms_p95": 1.7921014999615181
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "NAME",
+     "segmented": true,
+     "caption": "NAME",
+     "status": "unrecognized",
+     "delay_ms": 933.3333333333376
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 866.6666666666588
+    },
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 933.3333333333276
+    },
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 833.3333333333485
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07006399999909263,
+   "compute_ms_p95": 1.9051415500541675
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 933.3333333333312
+    },
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": false,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": -800.0000000000032
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "WATER",
+     "status": "uncertain",
+     "delay_ms": -133.33333333333394
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 1,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.06241799997042108,
+   "compute_ms_p95": 1.7968145999702756
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "uncertain",
+     "delay_ms": 900.0
+    },
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": 900.0
+    },
+    {
+     "label": "PLEASE",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "uncertain",
+     "delay_ms": 900.0
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 900.0
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07625000000643922,
+   "compute_ms_p95": 1.6625885000394192
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": -533.3333333333337
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "EAT",
+     "status": "accepted",
+     "delay_ms": 766.6666666666597
+    },
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 766.6666666666806
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 1,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.06303800000750925,
+   "compute_ms_p95": 0.9189619999687839
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": -866.6666666666665
+    },
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "accepted",
+     "delay_ms": 733.3333333333367
+    },
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 733.3333333333267
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 799.9999999999927
+    }
+   ],
+   "segments": 5,
+   "extra_segments": 1,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07719900008851255,
+   "compute_ms_p95": 2.1032010000112678
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "NAME",
+     "segmented": true,
+     "caption": "NAME",
+     "status": "unrecognized",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.10449699993841932,
+   "compute_ms_p95": 2.260000799992667
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "PLEASE",
+     "status": "accepted",
+     "delay_ms": 633.3333333333362
+    },
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 699.9999999999936
+    },
+    {
+     "label": "GOOD",
+     "segmented": true,
+     "caption": "GOOD",
+     "status": "accepted",
+     "delay_ms": 766.6666666666652
+    },
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 800.0000000000146
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07129599998734193,
+   "compute_ms_p95": 2.025980799999161
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 1066.6666666666642
+    },
+    {
+     "label": "SORRY",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 1466.6666666666733
+    },
+    {
+     "label": "HELP",
+     "segmented": false,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": -800.0000000000036
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.06860299998834307,
+   "compute_ms_p95": 1.9412141499458349
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 500.0,
+   "truth": [
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 900.0
+    },
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "SORRY",
+     "segmented": true,
+     "caption": "YES",
+     "status": "accepted",
+     "delay_ms": 1300.0
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "SORRY",
+     "status": "uncertain",
+     "delay_ms": 1500.0
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 0,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.11538249998466199,
+   "compute_ms_p95": 2.5697089999994205
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 933.3333333333376
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "WATER",
+     "status": "accepted",
+     "delay_ms": 866.6666666666588
+    },
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 866.6666666666588
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07468000001153996,
+   "compute_ms_p95": 0.918224999963968
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "NAME",
+     "segmented": true,
+     "caption": "NAME",
+     "status": "unrecognized",
+     "delay_ms": 799.9999999999982
+    },
+    {
+     "label": "BATHROOM",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "uncertain",
+     "delay_ms": 733.3333333333367
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "EAT",
+     "status": "accepted",
+     "delay_ms": 733.3333333333303
+    },
+    {
+     "label": "THANK_YOU",
+     "segmented": true,
+     "caption": "THANK_YOU",
+     "status": "accepted",
+     "delay_ms": 799.9999999999927
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.08602399998380861,
+   "compute_ms_p95": 2.4641057999360743
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 750.0,
+   "truth": [
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "YES",
+     "status": "uncertain",
+     "delay_ms": 1100.0
+    },
+    {
+     "label": "NO",
+     "segmented": true,
+     "caption": "NO",
+     "status": "accepted",
+     "delay_ms": 1300.0
+    },
+    {
+     "label": "HELP",
+     "segmented": false,
+     "caption": null,
+     "status": null,
+     "delay_ms": null
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 0,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.07353050000347139,
+   "compute_ms_p95": 1.8735323000498736
+  },
+  {
+   "fps": 30.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "FRIEND",
+     "segmented": true,
+     "caption": "FRIEND",
+     "status": "accepted",
+     "delay_ms": 733.3333333333367
+    },
+    {
+     "label": "PLEASE",
+     "segmented": true,
+     "caption": "PLEASE",
+     "status": "uncertain",
+     "delay_ms": 766.6666666666597
+    },
+    {
+     "label": "I_LOVE_YOU",
+     "segmented": true,
+     "caption": "I_LOVE_YOU",
+     "status": "accepted",
+     "delay_ms": -600.0000000000009
+    },
+    {
+     "label": "NO",
+     "segmented": false,
+     "caption": "NO",
+     "status": "uncertain",
+     "delay_ms": -566.666666666677
+    }
+   ],
+   "segments": 5,
+   "extra_segments": 1,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.0719170000138547,
+   "compute_ms_p95": 0.9139427999798413
+  },
+  {
+   "fps": 15.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "HELLO",
+     "segmented": true,
+     "caption": "HELLO",
+     "status": "accepted",
+     "delay_ms": 866.6666666666647
+    },
+    {
+     "label": "MORE",
+     "segmented": true,
+     "caption": "MORE",
+     "status": "accepted",
+     "delay_ms": 800.0000000000036
+    },
+    {
+     "label": "EAT",
+     "segmented": true,
+     "caption": "EAT",
+     "status": "accepted",
+     "delay_ms": 866.6666666666624
+    }
+   ],
+   "segments": 3,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.085250999973141,
+   "compute_ms_p95": 2.363905299938549
+  },
+  {
+   "fps": 10.0,
+   "rest_ms": 1000.0,
+   "truth": [
+    {
+     "label": "YES",
+     "segmented": true,
+     "caption": "BATHROOM",
+     "status": "accepted",
+     "delay_ms": 800.0
+    },
+    {
+     "label": "WATER",
+     "segmented": true,
+     "caption": "WATER",
+     "status": "accepted",
+     "delay_ms": 800.0
+    },
+    {
+     "label": "PLEASE",
+     "segmented": true,
+     "caption": "PLEASE",
+     "status": "accepted",
+     "delay_ms": 800.0
+    },
+    {
+     "label": "HELP",
+     "segmented": true,
+     "caption": "HELP",
+     "status": "accepted",
+     "delay_ms": 800.0
+    }
+   ],
+   "segments": 4,
+   "extra_segments": 0,
+   "utterances": 1,
+   "wrong_accepts_unmatched": 0,
+   "compute_ms_p50": 0.08980500001598557,
+   "compute_ms_p95": 2.2634129999460106
+  }
+ ]
+}

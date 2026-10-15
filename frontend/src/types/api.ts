@@ -172,3 +172,49 @@ export interface EvaluationSummary {
   live_usage_note: string
   offline_evaluations: OfflineEvaluation[]
 }
+
+// ---------------------------------------------------------------- live translation (WebSocket /api/live)
+export interface LiveCandidate {
+  label: string
+  english: string
+  score: number
+}
+
+export type LiveSignStatus = 'accepted' | 'uncertain' | 'unrecognized' | 'no_recognizer'
+
+export interface LiveSign {
+  type: 'sign'
+  segment_id: number
+  utterance_id: number
+  status: LiveSignStatus
+  reason: string
+  label: string | null
+  english: string | null
+  score: number | null
+  calibrated?: boolean
+  mirrored?: boolean
+  candidates: LiveCandidate[]
+  start_ms: number
+  end_ms: number
+  latency_ms?: number
+}
+
+export interface LiveSentence {
+  type: 'sentence'
+  utterance_id: number
+  text: string
+  words: { segment_id: number; label: string; english: string; source: 'recognized' | 'chosen_from_context' }[]
+  composer: string
+  fallback_reason: string | null
+}
+
+export type LiveMessage =
+  | { type: 'ready'; session_id: string; method: string | null; model_version: string | null; signs: string[]; composer: string; notes: string[] }
+  | { type: 'tracking'; t: number; hands: number; state: 'idle' | 'signing'; activity: number; points?: number[][][] }
+  | { type: 'sign_started'; segment_id: number; start_ms: number }
+  | { type: 'partial'; segment_id: number; candidates: LiveCandidate[] }
+  | { type: 'sign_discarded'; segment_id: number; reason: string }
+  | LiveSign
+  | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean }
+  | LiveSentence
+  | { type: 'error'; code: string; message: string; fatal?: boolean }

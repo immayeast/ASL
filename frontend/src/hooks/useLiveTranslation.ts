@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useReducer, useRef } from 'react'
+import type { LiveCandidate, LiveMessage, LiveSentence, LiveSign } from '../types/api'
+
+/** Live translation: streams webcam frames to /api/live while the person signs and collects
+ * the captions, tentative guesses and refined sentences the server sends back. */
+
+export type LiveStatus = 'off' | 'starting' | 'live' | 'error'
+export type SpeechMode = 'signs' | 'sentences' | 'off'
+
+export interface LiveState {
+  status: LiveStatus
+  error: string | null
+  notes: string[]
+  method: string | null
+  composer: string | null
+  hands: number
+  signing: boolean
+  points: number[][][]
+  partial: { segment_id: number; candidates: LiveCandidate[] } | null
+  signs: LiveSign[]
+  sentences: LiveSentence[]
+  composing: number[] // utterance ids waiting for their sentence
+  utterance: number // current utterance id
+}
+
+export const initialLiveState: LiveState = {
+  status: 'off', error: null, notes: [], method: null, composer: null, hands: 0, signing: false, points: [], partial: null,
+  signs: [], sentences: [], composing: [], utterance: 1,
+}
+
+type Action =
+  | { type: 'starting' }
+  | { type: 'stopped' }
+  | { type: 'failed'; message: string }
+  | { type: 'clear' }
+  | { type: 'message'; msg: LiveMessage }
+
+export function liveReducer(s: LiveState, a: Action): LiveState {
+  switch (a.type) {
+    case 'starting':
+      return { ...s, status: 'starting', error: null }
+    case 'stopped':
+      return { ...s, status: s.status === 'error' ? 'error' : 'off', hands: 0, signing: false, points: [], partial: null }
+    case 'failed':
+      return { ...s, status: 'error', error: a.message, signing: false, partial: null }
+    case 'clear':
+      return { ...s, signs: [], sentences: [], composing: [], partial: null }
+  }
+  const m = a.msg
+  switch (m.type) {
+    case 'ready':
+      return { ...s, status: 'live', notes: m.notes, method: m.method, composer: m.composer }
+    case 'tracking':
+      return { ...s, hands: m.hands, signing: m.state === 'signing', points: m.points ?? s.points }
+    case 'sign_started':
+      return { ...s, signing: true, partial: null }
+    case 'partial':
+      return { ...s, partial: { segment_id: m.segment_id, candidates: m.candidates } }
+    case 'sign_discarded':
+      return { ...s, partial: null }
+    case 'sign':
+      return { ...s, partial: null, signs: [...s.signs, m].slice(-200), utterance: m.utterance_id }
+    case 'utterance_end':
+      return { ...s, utterance: m.utterance_id + 1, composing: m.composing ? [...s.composing, m.utterance_id] : s.composing }
+    case 'sentence':
+      return { ...s, sentences: [...s.sentences, m].slice(-50), composing: s.composing.filter((u) => u !== m.utterance_id) }
+    case 'error':
+      return m.fatal ? { ...s, status: 'error', error: m.message } : { ...s, error: m.message }
+  }
+  return s
+}
+
+export interface LiveOptions {
+  fps?: number
+  width?: number
+  speechMode: SpeechMode
+  speak: (text: string) => void
+  createSocket?: (url: string) => WebSocket
+}
+
+const MAX_IN_FLIGHT = 2
+
+function liveUrl() {
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${window.location.host}/api/live`
+}
+
+export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, createSocket }: LiveOptions) {
+  const [state, dispatch] = useReducer(liveReducer, initialLiveState)
+  const videoEl = useRef<HTMLVideoElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const socketRef = useRef<WebSocket | null>(null)
+  const timerRef = useRef<number | null>(null)
+  const inFlight = useRef(0)
+  const speechRef = useRef({ speechMode, speak })
+  useEffect(() => {
+    speechRef.current = { speechMode, speak }
+  }, [speechMode, speak])
+
+  const teardown = useCallback(() => {
+    if (timerRef.current !== null) window.clearInterval(timerRef.current)
+    timerRef.current = null
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    if (videoEl.current) videoEl.current.srcObject = null
+    const ws = socketRef.current
+    socketRef.current = null
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'stop' }))
+      // the server sends any last caption and sentence, then closes; keep listening until it does
+      window.setTimeout(() => ws.readyState !== WebSocket.CLOSED && ws.close(), 15_000)
+    } else ws?.close()
+    inFlight.current = 0
+  }, [])
+
+  const stop = useCallback(() => {
+    teardown()
+    dispatch({ type: 'stopped' })
+  }, [teardown])
+
+  const sendFrame = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      const ws = socketRef.current
+      const video = videoEl.current
+      if (!ws || ws.readyState !== WebSocket.OPEN || !video || video.readyState < 2 || inFlight.current >= MAX_IN_FLIGHT) return
+      const scale = width / (video.videoWidth || width)
+      canvas.width = width
+      canvas.height = Math.round((video.videoHeight || width * 0.75) * scale)
+      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const t = performance.now()
+      inFlight.current += 1
+      canvas.toBlob(
+        async (blob) => {
+          if (!blob || socketRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+            inFlight.current = Math.max(0, inFlight.current - 1)
+            return
+          }
+          const header = new ArrayBuffer(8)
+          new DataView(header).setFloat64(0, t, true)
+          ws.send(new Blob([header, blob]))
+        },
+        'image/jpeg',
+        0.7,
+      )
+    },
+    [width],
+  )
+
+  const onMessage = useCallback((msg: LiveMessage) => {
+    if (msg.type === 'tracking' || msg.type === 'error') inFlight.current = Math.max(0, inFlight.current - 1)
+    dispatch({ type: 'message', msg })
+    const { speechMode: mode, speak: say } = speechRef.current
+    if (mode === 'signs' && msg.type === 'sign' && msg.status === 'accepted' && msg.english) say(msg.english)
+    if (mode === 'sentences' && msg.type === 'sentence' && msg.text) say(msg.text)
+  }, [])
+
+  const start = useCallback(async () => {
+    dispatch({ type: 'starting' })
+    if (!navigator.mediaDevices?.getUserMedia) {
+      dispatch({ type: 'failed', message: 'This browser does not support camera access.' })
+      return
+    }
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+    } catch (e) {
+      const name = (e as DOMException)?.name
+      dispatch({
+        type: 'failed',
+        message: name === 'NotAllowedError'
+          ? 'Camera permission was denied. Allow camera access in your browser settings to translate live.'
+          : 'The camera could not be started. Check that no other app is using it.',
+      })
+      return
+    }
+    streamRef.current = stream
+    if (videoEl.current) {
+      videoEl.current.srcObject = stream
+      await videoEl.current.play().catch(() => undefined)
+    }
+    const ws = (createSocket ?? ((u: string) => new WebSocket(u)))(liveUrl())
+    ws.binaryType = 'arraybuffer'
+    socketRef.current = ws
+    ws.onmessage = (ev) => {
+      try {
+        onMessage(JSON.parse(ev.data as string) as LiveMessage)
+      } catch {
+        /* ignore malformed messages */
+      }
+    }
+    ws.onerror = () => {
+      if (socketRef.current === ws) dispatch({ type: 'failed', message: 'Lost the connection to the ASL Bridge server.' })
+    }
+    ws.onclose = (ev) => {
+      if (socketRef.current !== ws) return // closed after the user stopped
+      teardown()
+      if (ev.code === 1013) dispatch({ type: 'failed', message: 'Too many live streams are open. Close another tab and try again.' })
+      else if (ev.code !== 1000) dispatch({ type: 'failed', message: 'The live connection closed. Start again to continue.' })
+      else dispatch({ type: 'stopped' })
+    }
+    const canvas = document.createElement('canvas')
+    timerRef.current = window.setInterval(() => sendFrame(canvas), Math.round(1000 / fps))
+  }, [createSocket, fps, onMessage, sendFrame, teardown])
+
+  const endSentence = useCallback(() => {
+    const ws = socketRef.current
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'flush' }))
+  }, [])
+
+  const clear = useCallback(() => dispatch({ type: 'clear' }), [])
+
+  useEffect(() => teardown, [teardown])
+
+  const attachVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoEl.current = el
+    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+      el.srcObject = streamRef.current
+      el.play().catch(() => undefined)
+    }
+  }, [])
+
+  return { state, start, stop, endSentence, clear, attachVideo }
+}

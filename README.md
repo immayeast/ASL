@@ -101,6 +101,28 @@ backend/.venv/bin/python scripts/prepare_dataset.py --csv clips.csv --out data/f
 The training report uses a signer-independent held-out split whenever two or more signers are present. The model is
 written to `backend/data/models/sign_classifier.joblib` and picked up without a restart.
 
+## Live translation (while you sign)
+
+The **Live** page translates as the person signs instead of after a recording. The browser sends about 10 webcam
+frames per second over a WebSocket (`/api/live`). The server tracks the hands with MediaPipe, decides online where
+each sign starts and ends (a burst of hand movement, ended by a short pause or hold), recognizes each sign as soon as
+it ends, and shows it as a caption. Optionally each accepted sign is spoken aloud. While a sign is still in progress
+the page shows a tentative guess. When the signer pauses for about 1.5 seconds (or presses **End sentence**), the
+signs are turned into one English sentence: by the LLM when one is configured, otherwise word by word.
+
+- Captions use the same acceptance thresholds as the agent. A sign below the bar is shown as uncertain (`Water?`)
+  and is never spoken. A sign that looks unlike any trained sign is shown as `?`.
+- The LLM only phrases the sentence. It may pick one of the recognizer's own candidates for an uncertain sign, but
+  it cannot change an accepted sign or add a sign; invalid answers fall back to word by word. It receives labels and
+  scores only.
+- Leave a short pause (about half a second) between signs. Fluent signing without pauses is not segmented reliably.
+- It still recognizes only the trained vocabulary, one sign at a time. Without a trained classifier only I LOVE YOU
+  is recognized; train one on the Teach page first.
+
+In testing on a CPU-only machine each frame took about 40 ms (hands and pose), and a caption appears roughly 0.5 to 1 second after the
+sign's movement ends. `evaluation/live_eval.py` streams synthetic signing through the same code path; see
+[evaluation/results/live-synthetic.md](evaluation/results/live-synthetic.md) (synthetic, not real-world accuracy).
+
 ## Optional LLM planner
 
 Put your key in `.env` (never in chat or commits). For OpenRouter:
@@ -160,6 +182,7 @@ wrong. Full table: [evaluation/results/synthetic-rule.md](evaluation/results/syn
 - Raw uploads are deleted after processing unless the "Keep my recording" box is ticked.
 - Kept: landmark-derived summaries, scores, the trace and feedback. History lets you delete a session or everything.
 - The camera turns on only when you ask and turns off after recording. The microphone is never used.
+- Live translation processes frames in memory and never stores them. Only labels and scores reach the LLM.
 
 ## Configuration
 
@@ -181,6 +204,7 @@ upload limits, agent budgets, timeouts, demo mode, LLM provider and model, CORS 
 | `GET /api/sessions`, `DELETE /api/sessions`, `DELETE /api/sessions/{id}` | history and deletion |
 | `GET /api/evaluation/summary` | live and stored evaluation figures |
 | `GET/POST/DELETE /api/training/samples`, `POST /api/training/train` | Teach page |
+| `WS /api/live` | live translation: send frames (8-byte little-endian float64 time in ms + JPEG) or `{"type": "landmarks"}`, `{"type": "flush"}`, `{"type": "stop"}`; receive `ready`, `tracking`, `sign_started`, `partial`, `sign`, `utterance_end`, `sentence`, `error` |
 
 Errors are `{"error": {"code", "message"}}` with a stable code (for example `type_mismatch`, `video_too_long`).
 

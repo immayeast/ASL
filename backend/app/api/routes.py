@@ -1,13 +1,21 @@
 """HTTP API."""
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Form, Request, UploadFile
+import asyncio
+import logging
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from ..models.schemas import ClarificationIn, CreateSessionIn, FeedbackIn, InterpretIn, SessionOut, SessionSummary, TraceEvent
+from ..services.live import LiveInputError, parse_text_message
+from ..vision.landmarks import LandmarkModelMissing
 from ..vision.recognizer import load_demo_scenarios
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 def svc(request: Request):
@@ -116,3 +124,88 @@ def delete_samples(request: Request, label: str | None = None):
 @router.post("/training/train")
 def train(request: Request):
     return svc(request).train()
+
+
+# ---------------------------------------------------------------- live translation
+def _origin_allowed(ws: WebSocket) -> bool:
+    """Browsers do not apply CORS to WebSockets, so check the Origin header here: same host, or a configured origin."""
+    origin = ws.headers.get("origin")
+    if not origin:
+        return True  # not a browser
+    allowed = {o.strip().rstrip("/") for o in ws.app.state.service.settings.cors_origins.split(",") if o.strip()}
+    return origin.rstrip("/") in allowed or urlsplit(origin).netloc == ws.headers.get("host")
+
+
+@router.websocket("/live")
+async def live(ws: WebSocket):
+    """Live translation stream. Client -> server: binary frames (8-byte little-endian float64 capture time in ms,
+    then a JPEG), or JSON {"type": "landmarks" | "flush" | "stop"}. Server -> client: JSON messages
+    (ready, tracking, sign_started, partial, sign, sign_discarded, utterance_end, sentence, error)."""
+    if not _origin_allowed(ws):
+        await ws.close(code=1008, reason="origin not allowed")
+        return
+    service = ws.app.state.service
+    tr = await run_in_threadpool(service.open_live)
+    await ws.accept()
+    if tr is None:
+        await ws.send_json({"type": "error", "code": "busy", "message": "Too many live streams are open. Close another tab and try again."})
+        await ws.close(code=1013)
+        return
+    send_lock = asyncio.Lock()
+    pending: set[asyncio.Task] = set()
+
+    async def send(msg: dict) -> None:
+        async with send_lock:
+            await ws.send_json(msg)
+
+    async def compose(utterance_id, signs) -> None:
+        try:
+            await send(await run_in_threadpool(tr.compose, utterance_id, signs))
+        except Exception:  # the socket may have closed while the LLM was answering
+            log.debug("could not deliver sentence %s", utterance_id, exc_info=True)
+
+    try:
+        await send(tr.ready_message())
+        while True:
+            m = await ws.receive()
+            if m["type"] == "websocket.disconnect":
+                break
+            try:
+                if m.get("bytes") is not None:
+                    out = await run_in_threadpool(tr.on_frame_packet, m["bytes"])
+                else:
+                    msg = parse_text_message(m.get("text") or "")
+                    kind = msg["type"]
+                    if kind == "landmarks":
+                        out = await run_in_threadpool(tr.on_landmarks, msg)
+                    elif kind == "flush":
+                        out = await run_in_threadpool(tr.flush)
+                    elif kind == "stop":
+                        out = await run_in_threadpool(tr.flush)
+                        for x in out.messages:
+                            await send(x)
+                        for u in out.compose:
+                            await compose(*u)
+                        await ws.close()
+                        break
+                    else:
+                        raise LiveInputError("bad_message", f"Unknown message type '{kind}'.")
+            except LiveInputError as e:
+                await send({"type": "error", "code": e.code, "message": e.message})
+                continue
+            except LandmarkModelMissing as e:
+                await send({"type": "error", "code": "mediapipe_missing", "message": str(e), "fatal": True})
+                await ws.close(code=1011)
+                break
+            for x in out.messages:
+                await send(x)
+            for u in out.compose:
+                t = asyncio.create_task(compose(*u))
+                pending.add(t)
+                t.add_done_callback(pending.discard)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if pending:
+            await asyncio.wait(pending, timeout=service.settings.llm_timeout_s + 5)
+        await run_in_threadpool(service.close_live, tr)

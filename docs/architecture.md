@@ -92,6 +92,26 @@ enforces a timeout, retries idempotent tools on retryable errors, and normalizes
 - Scores are shown as probabilities only when the model is temperature-calibrated; otherwise the UI says
   "model score (not a probability)".
 
+## Live translation
+
+`WS /api/live` (`backend/app/api/routes.py`) serves one `LiveTranslator` (`backend/app/services/live.py`) per
+connection, limited by `ASL_LIVE_MAX_SESSIONS`.
+
+1. Each binary frame is decoded and passed to MediaPipe hand and pose landmarkers kept open in streaming (VIDEO)
+   mode. Clients that track hands themselves can send `landmarks` messages instead. Every frame is answered with a
+   `tracking` message, which the page uses for flow control (at most two frames in flight) and to draw the hands.
+2. `StreamSegmenter` (`backend/app/vision/streaming.py`) measures hand activity (smoothed wrist travel plus
+   handshape change, in palm lengths per second). A sign opens when activity stays high, and closes on a short
+   hold, when the hands leave the frame, or at a length cap. A longer pause ends the utterance.
+3. During a sign, the classifier runs on the frames so far every 0.45 s (`partial`). When it closes, the sign's
+   frames are put on a uniform 30 fps timeline and recognized like an upload. If the result misses the bar, a
+   mirrored pass runs once (left-hand-dominant signers). `judge()` applies the policy thresholds and the caption is
+   sent as `sign` with status `accepted`, `uncertain` or `unrecognized`.
+4. At the end of an utterance the composer (`backend/app/agent/composer.py`) runs off the event loop. The LLM
+   composer gets the accepted signs and the candidates of uncertain ones, calls a `compose_sentence` tool, and is
+   validated (accepted labels unchanged, picks only from offered candidates); otherwise the rule composer joins the
+   accepted glosses. The result is sent as `sentence`.
+
 ## Memory
 
 - Session memory: each session's state, attempts and full trace in SQLite.
@@ -103,11 +123,11 @@ enforces a timeout, retries idempotent tools on retryable errors, and normalizes
 
 | Path | Contents |
 |---|---|
-| `backend/app/vision/` | media validation, MediaPipe wrapper, quality and segmentation, features, recognizers, training |
-| `backend/app/agent/` | state, policy, tools, planners, controller |
+| `backend/app/vision/` | media validation, MediaPipe wrapper, quality and segmentation, live segmentation, features, recognizers, training |
+| `backend/app/agent/` | state, policy, tools, planners, controller, live sentence composer |
 | `backend/app/harness/` | tool registry, executor, tracer, stores |
 | `backend/app/llm/` | Anthropic and OpenRouter providers |
-| `backend/app/services/` | session orchestration, media handling |
+| `backend/app/services/` | session orchestration, media handling, live translation |
 | `backend/app/api/routes.py` | HTTP endpoints |
 | `frontend/src/` | pages, components, hooks, API client |
 | `evaluation/` | synthetic benchmark, baseline vs agent evaluation, demo fixtures |

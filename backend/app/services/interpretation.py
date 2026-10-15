@@ -29,6 +29,7 @@ from ..vision.features import InsufficientLandmarks
 from ..vision.recognizer import MODEL_FILE, build_recognizers, load_demo_scenarios, load_vocabulary
 from ..vision.training import Sample, train_bundle
 from . import media_service
+from .live import LiveTranslator
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,8 @@ class InterpretationService:
         self._run_slots = threading.Semaphore(2)
         self._lock = threading.Lock()
         self.recognizer_factory = build_recognizers  # overridable in tests
+        self.landmarker_factory = None  # overridable in tests (live frames without MediaPipe)
+        self._live_slots = threading.BoundedSemaphore(settings.live_max_sessions)
 
     # ------------------------------------------------------------------ helpers
     def planner(self):
@@ -248,6 +251,26 @@ class InterpretationService:
                     justification="stored for evaluation only; never used for automatic retraining")
         self.sessions.update(sid, state=state.model_dump(mode="json"))
         return self.get(sid)
+
+    # ------------------------------------------------------------------ live translation
+    def open_live(self) -> LiveTranslator | None:
+        """A translator for one live stream, or None when the concurrent-stream limit is reached.
+        Callers must pass it to :meth:`close_live` when the stream ends."""
+        if not self._live_slots.acquire(blocking=False):
+            return None
+        try:
+            return LiveTranslator(self.settings, self.vocab, self.recognizer_factory(self.settings, None), self.provider,
+                                  landmarker_factory=self.landmarker_factory)
+        except Exception:
+            self._live_slots.release()
+            raise
+
+    def close_live(self, tr: LiveTranslator) -> None:
+        try:
+            tr.close()
+        finally:
+            self._live_slots.release()
+            log.info("live stream ended: %s", tr.stats, extra={"session_id": tr.session_id})
 
     # ------------------------------------------------------------------ status & evaluation
     def recognizer_status(self) -> dict:

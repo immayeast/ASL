@@ -38,6 +38,20 @@
   tested with mocked providers only in this repository (no live key was available).
 - Novelty detection is a nearest-neighbour heuristic, not a guarantee that out-of-vocabulary signs are caught.
 
+## Live translation
+
+- Sign boundaries come from movement and pauses, not from a model of signing. Signs need a short pause or hold
+  between them; in fluent signing without pauses, the length cap cuts windows that can straddle two signs.
+  Transition movements between signs are part of each live segment, so a classifier trained only on tightly trimmed
+  clips can do worse live than on uploads. Training on the Teach page records the same kind of movement and avoids
+  most of that gap.
+- The segmentation thresholds were tuned on synthetic streams and on one real clip of resting hands, not on Deaf
+  signers. They will need tuning with real signing.
+- The LLM sentence can still word things in a way the signer did not mean. The glosses it was built from are always
+  shown next to it, and signs it picked from context are flagged.
+- Frames go to the ASL Bridge server (not a third party). On a slow CPU fewer frames per second are processed, which
+  lowers accuracy for fast signs.
+
 ## Evaluation
 
 - The included numbers come from a **synthetic landmark benchmark** (procedural, non-linguistic prototypes). They
@@ -57,6 +71,7 @@
 1. Train and evaluate on ASL Citizen or WLASL with a signer-independent split, and report per-sign confusion.
 2. Add face and mouth landmarks, and a temporal model (GRU or transformer) over the landmark sequence.
 3. Co-design the vocabulary, feedback flow and clarification UX with Deaf signers and interpreters.
-4. Continuous signing: segmentation of sign boundaries and a language model over sign sequences.
+4. Continuous signing: a learned sign-boundary model (instead of the pause heuristic in live mode) and a sequence
+   model over glosses.
 5. Active learning: turn confirmed clarifications and corrections into consented training samples.
 6. Compare rule and LLM planners on the same benchmark, including cost and latency.

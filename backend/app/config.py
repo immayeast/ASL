@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     sample_frames: int = 24
     dense_sample_frames: int = 48
 
+    # Live translation (WebSocket /api/live)
+    live_max_sessions: int = 2  # concurrent live streams; each runs MediaPipe on every frame
+    live_max_frame_bytes: int = 1_500_000
+
     # Agent / harness limits
     agent_max_iterations: int = 5
     agent_max_recognition_runs: int = 4

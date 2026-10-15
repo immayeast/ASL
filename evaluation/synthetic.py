@@ -255,10 +255,67 @@ def generate_clip(label: str, case: str, signer: Signer, rng: np.random.Generato
     brightness = np.full(n, 0.12 if case == "poor_lighting" else 0.5) + rng.normal(0, 0.01, n)
     sharp = np.full(n, 25.0 if case == "blurry" else (70.0 if case == "fast_motion" else 180.0)) + rng.normal(0, 5, n)
     truth = "UNSUPPORTED" if label in UNSUPPORTED else label
-    return SyntheticClip(truth, case, signer.sid, latent, n, brightness, sharp, motion, {"source_proto": label})
+    return SyntheticClip(truth, case, signer.sid, latent, n, brightness, sharp, motion, {"source_proto": label, "pad": pad, "n_sign": n_sign})
 
 
 def context_for(clip: SyntheticClip) -> MediaContext:
     return MediaContext(kind="video", fps=FPS, n_frames=clip.n_frames, width=640, height=480, detector=SyntheticDetector(clip),
                         frames=None, pixel_motion=clip.pixel_motion, brightness=clip.brightness, sharpness=clip.sharpness,
                         synthetic=True)
+
+
+# ---------------------------------------------------------------- live streams
+@dataclass
+class SyntheticStream:
+    """A continuous SYNTHETIC signing stream for the live segmenter: rest, then each sign with a
+    short transition in and out of the rest position, separated by ``rest_ms`` of resting hands."""
+
+    frames: list[tuple[float, FrameLandmarks]]  # (timestamp ms, landmarks)
+    truth: list[tuple[str, float, float]]  # (label, start ms, end ms) of each sign's core movement
+
+
+def _rest_hand(signer: Signer, rng: np.random.Generator, jitter: float) -> HandObservation:
+    centre = np.array([0.5 + signer.offset[0] * 0.5, SHOULDER_Y])
+    return HandObservation(hand_landmarks((0.3, 0.3, 0.3, 0.3, 0.3), signer.scale, 0.2 + signer.rot, centre + np.array([0.12, 0.25]), rng, jitter),
+                           "Right", 0.95)
+
+
+def generate_stream(labels: list[str], signer: Signer, rng: np.random.Generator, fps: float = FPS, rest_ms: float = 700.0,
+                    transition_ms: float = 300.0, lead_ms: float = 600.0, tail_ms: float = 2500.0, rest_visible: bool = True) -> SyntheticStream:
+    step = 1000.0 / fps
+    pose = _pose(signer)
+    out: list[tuple[float, FrameLandmarks]] = []
+    truth: list[tuple[str, float, float]] = []
+    t = 0.0
+
+    def emit(hands: list[HandObservation]) -> None:
+        nonlocal t
+        out.append((t, FrameLandmarks(len(out), t, hands, pose, 0.5)))
+        t += step
+
+    def rest(ms: float) -> None:
+        for _ in range(int(ms / step)):
+            emit([_rest_hand(signer, rng, 0.003)] if rest_visible else [])
+
+    rest(lead_ms)
+    for label in labels:
+        clip = generate_clip(label, "clear", signer, rng)
+        pad, n_sign = clip.meta["pad"], clip.meta["n_sign"]
+        # the sign itself, without the clip's resting pad, resampled from the clip's 30 fps to the stream rate
+        core = [clip.latent[pad + int(round(k * FPS / fps))][0] for k in range(int(n_sign * fps / FPS))]
+        rest_lm = _rest_hand(signer, rng, 0.0).landmarks
+        n_tr = max(1, int(transition_ms / step))
+        for k in range(n_tr):  # move from rest into the sign's first pose
+            a = (k + 1) / (n_tr + 1)
+            emit([HandObservation(((1 - a) * rest_lm + a * core[0].hands[0].landmarks).astype(np.float32), "Right", 0.95)])
+        start = t
+        for fl in core:
+            emit(fl.hands)
+        truth.append((label, start, t - step))
+        last = core[-1].hands[0].landmarks if core[-1].hands else rest_lm
+        for k in range(n_tr):  # back to rest
+            a = (k + 1) / (n_tr + 1)
+            emit([HandObservation(((1 - a) * last + a * rest_lm).astype(np.float32), "Right", 0.95)])
+        rest(rest_ms)
+    rest(tail_ms - rest_ms)
+    return SyntheticStream(out, truth)
