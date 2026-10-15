@@ -1,0 +1,21 @@
+{
+  "version": "vocab-v1",
+  "notes": "Initial isolated-sign vocabulary. 'static' marks signs that can be distinguished from a single still image by handshape. Descriptions are short reminders for recording training samples, not complete linguistic descriptions; consult an ASL dictionary or a Deaf ASL teacher for correct production.",
+  "signs": [
+    {"label": "HELLO", "english": "Hello", "static": false, "hint": "Flat hand starts near the forehead and moves outward, like a salute."},
+    {"label": "THANK_YOU", "english": "Thank you", "static": false, "hint": "Flat hand touches the chin and moves forward and down."},
+    {"label": "PLEASE", "english": "Please", "static": false, "hint": "Flat hand circles on the chest."},
+    {"label": "SORRY", "english": "Sorry", "static": false, "hint": "Fist (A-handshape) circles on the chest."},
+    {"label": "YES", "english": "Yes", "static": false, "hint": "Fist (S-handshape) nods up and down at the wrist."},
+    {"label": "NO", "english": "No", "static": false, "hint": "Index and middle fingers snap closed onto the thumb."},
+    {"label": "HELP", "english": "Help", "static": false, "hint": "Thumbs-up fist rests on the open palm of the other hand; both rise."},
+    {"label": "MORE", "english": "More", "static": false, "hint": "Both flat-O hands tap fingertips together."},
+    {"label": "WATER", "english": "Water", "static": false, "hint": "W-handshape taps the chin."},
+    {"label": "EAT", "english": "Eat", "static": false, "hint": "Flat-O hand taps the lips."},
+    {"label": "BATHROOM", "english": "Bathroom", "static": false, "hint": "T-handshape shakes side to side."},
+    {"label": "NAME", "english": "Name", "static": false, "hint": "H-handshapes tap together twice."},
+    {"label": "GOOD", "english": "Good", "static": false, "hint": "Flat hand moves from the chin down into the other palm."},
+    {"label": "FRIEND", "english": "Friend", "static": false, "hint": "Hooked index fingers interlock, then switch."},
+    {"label": "I_LOVE_YOU", "english": "I love you", "static": true, "hint": "Thumb, index and pinky extended (ILY handshape), palm facing out."}
+  ]
+}

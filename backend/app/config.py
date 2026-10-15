@@ -1,0 +1,78 @@
+"""Application configuration, loaded from environment variables / .env."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(str(REPO_DIR / ".env"), str(BACKEND_DIR / ".env")),
+        env_prefix="ASL_",
+        extra="ignore",
+    )
+
+    # Storage
+    data_dir: Path = BACKEND_DIR / "data"
+    assets_dir: Path = BACKEND_DIR / "assets"
+    vocabulary_path: Path = BACKEND_DIR / "app" / "vision" / "vocabulary.json"
+
+    # Upload validation
+    max_upload_mb: float = 30.0
+    max_video_seconds: float = 8.0
+    min_video_frames: int = 6
+    max_image_side: int = 4096
+
+    # Privacy: raw media is deleted after feature extraction unless the user consents.
+    retain_media_with_consent: bool = True
+
+    # Recognition
+    # "auto": use the trained landmark classifier if present; demo fixtures only if demo_mode is on.
+    demo_mode: bool = False
+    sample_frames: int = 24
+    dense_sample_frames: int = 48
+
+    # Agent / harness limits
+    agent_max_iterations: int = 5
+    agent_max_recognition_runs: int = 4
+    agent_max_clarifications: int = 1
+    tool_timeout_s: float = 30.0
+    request_timeout_s: float = 120.0
+
+    # LLM planner (optional). "rule" uses the local policy planner only.
+    llm_provider: Literal["auto", "anthropic", "openrouter", "rule"] = "auto"
+    anthropic_model: str = "claude-opus-5-5"
+    openrouter_model: str = "anthropic/claude-opus-5.5"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    llm_timeout_s: float = 45.0
+
+    # Keys use their conventional names (no ASL_ prefix); read in llm/providers.py.
+
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "asl_bridge.sqlite3"
+
+    @property
+    def media_dir(self) -> Path:
+        return self.data_dir / "media"
+
+    @property
+    def model_dir(self) -> Path:
+        return self.data_dir / "models"
+
+    @property
+    def mediapipe_dir(self) -> Path:
+        return self.assets_dir / "mediapipe"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

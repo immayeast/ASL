@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+.env
+backend/assets/mediapipe/*.task
+backend/data/
+data/
+*.sqlite3
+frontend/test-results/

@@ -1,0 +1,14 @@
+# Python 3.11-3.12. Versions verified together on 2026-10-15.
+fastapi==0.143.1
+uvicorn[standard]==0.54.0
+pydantic==2.14.1
+pydantic-settings==2.16.0
+python-multipart==0.0.32
+python-dotenv==1.2.4
+numpy==2.5.4
+opencv-python-headless==5.0.0.93
+mediapipe==1.1.1
+scikit-learn==1.9.1
+joblib==1.6.0
+anthropic==1.14.0
+httpx==0.28.1
