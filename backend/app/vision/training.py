@@ -20,6 +20,7 @@ from . import features as F
 
 MIN_PER_CLASS = 4
 MIN_CLASSES = 2
+NOVELTY_REF_MAX = 6000
 
 
 @dataclass
@@ -117,11 +118,15 @@ def _fit_head(X: np.ndarray, y: np.ndarray, labels: list[str], groups=None) -> d
         model.fit(X, y)
     scaler = StandardScaler().fit(X)
     Z = scaler.transform(X)
-    # typical nearest-neighbour spacing between training samples (leave-self-out)
-    sq = (Z ** 2).sum(axis=1)
-    d2 = np.maximum(sq[:, None] + sq[None, :] - 2.0 * Z @ Z.T, 0.0)
-    np.fill_diagonal(d2, np.inf)
-    nn = np.sqrt(d2.min(axis=1))
+    # Novelty reference set: large public datasets are subsampled (stratified by label)
+    # so the saved model and the distance computations stay small.
+    if len(Z) > NOVELTY_REF_MAX:
+        keep = np.sort(np.concatenate([
+            np.flatnonzero(y == lbl)[:: max(1, int(np.ceil(len(Z) / NOVELTY_REF_MAX)))] for lbl in labels
+        ]))
+        Z = Z[keep]
+    # typical nearest-neighbour spacing between reference samples (leave-self-out)
+    nn = _nn_dist(Z, Z, exclude_self=True)
     return {
         "model": model,
         "labels": [str(c) for c in model.classes_],
@@ -169,10 +174,21 @@ def _novelty_ratio(head: dict, X_test: np.ndarray) -> float:
     """95th percentile of held-out nearest-neighbour distances, in units of the training
     set's own nearest-neighbour spacing. Used to scale the novelty score."""
     Z = (X_test - head["scaler_mean"]) / head["scaler_scale"]
-    T = head["train_z"].astype(np.float64)
-    d2 = np.maximum((Z ** 2).sum(1)[:, None] + (T ** 2).sum(1)[None, :] - 2 * Z @ T.T, 0)
-    d = np.sqrt(d2.min(axis=1))
+    d = _nn_dist(Z, head["train_z"].astype(np.float64))
     return float(np.percentile(d, 95) / head["nn_median"]) if head["nn_median"] > 0 else 3.0
+
+
+def _nn_dist(A: np.ndarray, B: np.ndarray, exclude_self: bool = False, chunk: int = 1024) -> np.ndarray:
+    """Distance from each row of A to its nearest row of B, computed in chunks to bound memory."""
+    sq_b = (B ** 2).sum(axis=1)
+    out = np.empty(len(A))
+    for s in range(0, len(A), chunk):
+        a = A[s : s + chunk]
+        d2 = np.maximum((a ** 2).sum(axis=1)[:, None] + sq_b[None, :] - 2.0 * a @ B.T, 0.0)
+        if exclude_self:
+            d2[np.arange(len(a)), np.arange(s, s + len(a))] = np.inf
+        out[s : s + chunk] = np.sqrt(d2.min(axis=1))
+    return out
 
 
 def train_bundle(samples: list[Sample], data_source: str, version_prefix: str = "lmc") -> dict:
