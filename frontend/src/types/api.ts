@@ -1,0 +1,174 @@
+export interface Candidate {
+  label: string
+  score: number
+  english?: string | null
+}
+
+export interface RecognitionResult {
+  attempt_id: string
+  method: string
+  candidate_signs: Candidate[]
+  quality: Record<string, unknown>
+  model_version: string
+  calibrated: boolean
+  is_demo: boolean
+  novelty?: number | null
+  segment?: number[] | null
+  mirrored: boolean
+  sampling: string
+  notes: string[]
+}
+
+export interface AcceptedOutcome {
+  type: 'accepted'
+  label: string
+  english: string
+  score: number
+  calibrated: boolean
+  attempt_ids: string[]
+  confirmed_by_signer: boolean
+  is_demo: boolean
+  scope: 'isolated_sign'
+  alternatives: Candidate[]
+  explanation: string
+}
+
+export interface ClarificationOutcome {
+  type: 'clarification'
+  question: string
+  options: Candidate[]
+  allow_rerecord: boolean
+  reason: string
+  is_demo: boolean
+}
+
+export interface AbstainedOutcome {
+  type: 'abstained'
+  code: string
+  reason: string
+  suggestion?: string | null
+  best_guess?: Candidate | null
+  is_demo: boolean
+}
+
+export interface FailedOutcome {
+  type: 'failed'
+  code: string
+  message: string
+}
+
+export type Outcome = AcceptedOutcome | ClarificationOutcome | AbstainedOutcome | FailedOutcome
+
+export type SessionStatus = 'created' | 'media_ready' | 'queued' | 'running' | 'awaiting_clarification' | 'completed' | 'failed'
+
+export interface Session {
+  id: string
+  created_at: string
+  updated_at: string
+  status: SessionStatus
+  mode: string | null
+  input: { kind: 'image' | 'video'; mime: string; size_bytes: number; duration_s: number; frame_count: number; retained?: boolean } | null
+  outcome: Outcome | null
+  model_version: string | null
+  planner: string | null
+  is_demo: boolean
+  retain_media: boolean
+  feedback: { verdict: string; corrected_label?: string | null } | null
+  budget: { iterations_used: number; max_iterations: number; recognition_runs_used: number; max_recognition_runs: number } | null
+  current_action: string | null
+  phase: string | null
+  attempts: RecognitionResult[]
+  metrics: Record<string, number> | null
+  demo_scenario: string | null
+}
+
+export interface TraceEvent {
+  seq: number
+  ts: string
+  phase: string
+  kind: 'phase' | 'observation' | 'decision' | 'tool_call' | 'tool_result' | 'policy' | 'state_change' | 'final' | 'error'
+  title: string
+  action?: string | null
+  args?: Record<string, unknown> | null
+  result?: Record<string, unknown> | null
+  justification?: string | null
+  state_changes?: Record<string, { from: unknown; to: unknown }> | null
+  duration_ms?: number | null
+  iteration?: number | null
+  planner?: string | null
+}
+
+export interface SessionSummary {
+  id: string
+  created_at: string
+  status: SessionStatus
+  mode: string | null
+  outcome_type: string | null
+  label: string | null
+  english: string | null
+  model_version: string | null
+  is_demo: boolean
+  feedback_verdict: string | null
+  corrected_label: string | null
+}
+
+export interface VocabSign {
+  label: string
+  english: string
+  static: boolean
+  hint: string
+}
+
+export interface RecognizerStatus {
+  available: boolean
+  reason: string
+  model_version: string | null
+  [k: string]: unknown
+}
+
+export interface SystemInfo {
+  vocabulary: VocabSign[]
+  vocabulary_version: string
+  recognizers: Record<string, RecognizerStatus>
+  planner: { planner: string; provider: string | null; model: string | null; data_sent: string }
+  demo_mode: boolean
+  demo_scenarios: Record<string, string>
+  limits: { max_upload_mb: number; max_video_seconds: number; agent_max_iterations: number; agent_max_recognition_runs: number }
+  privacy: { raw_media_retained_by_default: boolean; vision_runs_locally: boolean }
+}
+
+export interface ModeUsage {
+  sessions: number
+  completion_rate: number | null
+  clarification_rate: number | null
+  abstention_rate: number | null
+  avg_tool_calls: number | null
+  avg_recognition_runs: number | null
+  avg_latency_ms: number | null
+  feedback_on_accepted: number
+  accepted_accuracy: number | null
+}
+
+export interface OfflineEvaluation {
+  id: number
+  created_at: string
+  dataset: string
+  synthetic: boolean
+  report: {
+    disclaimer: string
+    planner: string
+    model_version: string
+    split?: string
+    results: {
+      systems: Record<string, Record<string, number | null>>
+      paired: Record<string, number | null>
+      fault_injection?: Record<string, number | null> | null
+    }
+  }
+}
+
+export interface EvaluationSummary {
+  live_usage: { agent: ModeUsage; baseline: ModeUsage }
+  live_usage_note: string
+  offline_evaluations: OfflineEvaluation[]
+}

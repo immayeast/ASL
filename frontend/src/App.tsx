@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react'
+import { useSystem } from './hooks/useSystem'
+import { AboutPage } from './pages/AboutPage'
+import { EvaluationPage } from './pages/EvaluationPage'
+import { HistoryPage } from './pages/HistoryPage'
+import { InterpretPage } from './pages/InterpretPage'
+import { TeachPage } from './pages/TeachPage'
+
+const ROUTES = [
+  { path: '/', label: 'Interpret' },
+  { path: '/history', label: 'History' },
+  { path: '/evaluation', label: 'Evaluation' },
+  { path: '/teach', label: 'Teach' },
+  { path: '/about', label: 'About & limitations' },
+] as const
+
+function useHashRoute() {
+  const get = () => window.location.hash.replace(/^#/, '') || '/'
+  const [route, setRoute] = useState(get)
+  useEffect(() => {
+    const on = () => setRoute(get())
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  return route
+}
+
+export default function App() {
+  const route = useHashRoute()
+  const { system, error, refresh } = useSystem()
+  const current = ROUTES.find((r) => r.path === route) ?? ROUTES[0]
+  useEffect(() => {
+    document.title = `${current.label} · ASL Bridge`
+  }, [current])
+  return (
+    <div className="min-h-screen">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2">
+        Skip to content
+      </a>
+      <header className="border-b border-line bg-white/80 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <a href="#/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+            <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-lg bg-ink text-sm text-white">
+              ⟷
+            </span>
+            ASL Bridge
+          </a>
+          <nav aria-label="Main">
+            <ul className="flex flex-wrap gap-1 text-sm">
+              {ROUTES.map((r) => (
+                <li key={r.path}>
+                  <a
+                    href={`#${r.path}`}
+                    aria-current={current.path === r.path ? 'page' : undefined}
+                    className={`rounded-lg px-3 py-1.5 ${current.path === r.path ? 'bg-stone-100 font-medium text-ink' : 'text-muted hover:text-ink'}`}
+                  >
+                    {r.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+      </header>
+      <main id="main" className="mx-auto max-w-6xl px-5 py-8">
+        <h1 className="sr-only">{current.label}</h1>
+        {error && (
+          <p role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            {error}
+          </p>
+        )}
+        {current.path === '/' && <InterpretPage system={system} />}
+        {current.path === '/history' && <HistoryPage />}
+        {current.path === '/evaluation' && <EvaluationPage />}
+        {current.path === '/teach' && <TeachPage system={system} onTrained={refresh} />}
+        {current.path === '/about' && <AboutPage system={system} />}
+      </main>
+      <footer className="mx-auto max-w-6xl px-5 pb-10 text-xs text-muted">
+        Research prototype for isolated-sign recognition. Not a substitute for a qualified ASL interpreter.
+      </footer>
+    </div>
+  )
+}

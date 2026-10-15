@@ -1,0 +1,62 @@
+# Limitations and future work
+
+## What this system is not
+
+- **Not an ASL translator.** It recognizes one isolated sign at a time from a fixed 15-sign vocabulary. ASL is a
+  full language with its own grammar, use of space, facial grammar (non-manual markers), classifiers,
+  fingerspelling and regional variation; none of that is modelled.
+- **Not for high-stakes use.** Do not use it for medical, legal, emergency or any situation where a wrong word
+  matters. Use a qualified human interpreter.
+- **Not built with Deaf signers yet.** The vocabulary, hints and UI were not designed or validated with Deaf
+  community members. Any real deployment needs that involvement first.
+
+## Recognition
+
+- **No pretrained ASL weights ship with the project.** The landmark classifier must be trained, either on the
+  Teach page (a few clips per sign, ideally from several people) or from a dataset such as ASL Citizen
+  (`scripts/prepare_dataset.py`, which you download yourself under its license). Until then only demo mode and
+  the MediaPipe gesture recognizer (which maps a single gesture, I LOVE YOU) are available.
+- **Hand and body landmarks only.** Facial expression, mouth morphemes and gaze are ignored, so signs that differ
+  mainly in non-manual features cannot be told apart.
+- **Small models, few signers.** A classifier trained on a handful of people will not generalize to new signers,
+  skin tones, lighting, camera angles or signing speed. The held-out report uses a signer-independent split
+  whenever two or more signers are present; with one signer, the numbers are optimistic.
+- **Look-alike signs stay hard.** In the synthetic benchmark the agent cannot fix blends of two similar signs: the
+  classifier is confidently wrong and the agent accepts. More evidence of the same kind does not help when the
+  model itself is wrong.
+- **Images** only work for static handshapes (I LOVE YOU in the default vocabulary). Motion signs need video.
+- **Calibration** is temperature scaling fitted on out-of-fold predictions. It is only as good as the data, and
+  scores are shown as probabilities only when the model is calibrated.
+
+## Agent
+
+- The agent improves reliability by spending more computation, asking, or declining. That lowers coverage: in
+  the synthetic run it accepted 80% of inputs versus 96% for the baseline, in exchange for fewer wrong answers
+  (10% versus 27% incorrect accepts).
+- The rule planner is a fixed policy. The LLM planner can choose differently, but is bounded by the same permitted
+  actions and acceptance policy, so it cannot accept what the policy rejects. It adds latency and cost, and was
+  tested with mocked providers only in this repository (no live key was available).
+- Novelty detection is a nearest-neighbour heuristic, not a guarantee that out-of-vocabulary signs are caught.
+
+## Evaluation
+
+- The included numbers come from a **synthetic landmark benchmark** (procedural, non-linguistic prototypes). They
+  test the harness and policy under controlled perturbations and say nothing about real-world ASL accuracy.
+- A real evaluation needs held-out clips from signers not in training:
+  `evaluation/agent_eval.py --videos heldout.csv`.
+
+## Engineering
+
+- SQLite and in-process background threads suit one machine and a few users, not a multi-user deployment.
+- No authentication. Anyone who can reach the server can see its history. Run it locally or behind auth.
+- The Docker setup is provided but its images were not built in the development sandbox (no package registry
+  access from inside the build); the local setup was tested end to end.
+
+## Future work
+
+1. Train and evaluate on ASL Citizen or WLASL with a signer-independent split, and report per-sign confusion.
+2. Add face and mouth landmarks, and a temporal model (GRU or transformer) over the landmark sequence.
+3. Co-design the vocabulary, feedback flow and clarification UX with Deaf signers and interpreters.
+4. Continuous signing: segmentation of sign boundaries and a language model over sign sequences.
+5. Active learning: turn confirmed clarifications and corrections into consented training samples.
+6. Compare rule and LLM planners on the same benchmark, including cost and latency.

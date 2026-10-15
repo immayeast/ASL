@@ -10,3 +10,5 @@ backend/data/
 data/
 *.sqlite3
 frontend/test-results/
+test-results/
+playwright-report/

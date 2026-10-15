@@ -1,0 +1,25 @@
+# docker compose up --build   ->  http://localhost:8080
+# API keys (optional, for the LLM planner) are read from .env in this folder; see .env.example.
+services:
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ASL_DATA_DIR: /data
+      ASL_CORS_ORIGINS: http://localhost:8080
+    volumes:
+      - asl-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      retries: 6
+  frontend:
+    build: { context: frontend }
+    ports:
+      - "8080:80"
+    depends_on:
+      backend: { condition: service_healthy }
+volumes:
+  asl-data:
