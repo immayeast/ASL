@@ -103,7 +103,9 @@ written to `backend/data/models/sign_classifier.joblib` and picked up without a 
 
 ## Live translation (while you sign)
 
-The **Live** page translates as the person signs instead of after a recording. The browser sends about 10 webcam
+The **Live** page translates as the person signs instead of after a recording. It looks like a video call: the
+camera fills the screen, each recognized sign floats up over the video, and the sentence appears as a subtitle (a
+transcript panel keeps the history; Escape ends the call). The browser sends about 10 webcam
 frames per second over a WebSocket (`/api/live`). The server tracks the hands with MediaPipe, decides online where
 each sign starts and ends (a burst of hand movement, ended by a short pause or hold), recognizes each sign as soon as
 it ends, and shows it as a caption. Optionally each accepted sign is spoken aloud. While a sign is still in progress

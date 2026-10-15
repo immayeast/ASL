@@ -38,13 +38,13 @@ const sign = (id: number, english: string, status: LiveSign['status'] = 'accepte
 
 describe('live reducer', () => {
   it('moves signs into a sentence when the utterance ends', () => {
-    let s = liveReducer(initialLiveState, { type: 'message', msg: { type: 'ready', session_id: 'x', method: 'landmark_classifier', model_version: 'v', signs: [], composer: 'rule', notes: [] } })
-    s = liveReducer(s, { type: 'message', msg: sign(1, 'Hello') })
-    s = liveReducer(s, { type: 'message', msg: { type: 'utterance_end', utterance_id: 1, signs: 1, composing: true } })
+    let s = liveReducer(initialLiveState, { type: 'message', at: 0, msg: { type: 'ready', session_id: 'x', method: 'landmark_classifier', model_version: 'v', signs: [], composer: 'rule', notes: [] } })
+    s = liveReducer(s, { type: 'message', at: 0, msg: sign(1, 'Hello') })
+    s = liveReducer(s, { type: 'message', at: 0, msg: { type: 'utterance_end', utterance_id: 1, signs: 1, composing: true } })
     expect(s.status).toBe('live')
     expect(s.utterance).toBe(2)
     expect(s.composing).toEqual([1])
-    s = liveReducer(s, { type: 'message', msg: { type: 'sentence', utterance_id: 1, text: 'Hello.', words: [], composer: 'rule', fallback_reason: null } })
+    s = liveReducer(s, { type: 'message', at: 0, msg: { type: 'sentence', utterance_id: 1, text: 'Hello.', words: [], composer: 'rule', fallback_reason: null } })
     expect(s.composing).toEqual([])
     expect(s.sentences[0].text).toBe('Hello.')
   })
@@ -84,15 +84,17 @@ describe('live page', () => {
 
     ws.push(sign(1, 'Hello'))
     ws.push(sign(2, 'Water', 'uncertain'))
-    const words = screen.getByRole('list', { name: 'Signs in this sentence' })
+    const words = screen.getByRole('list', { name: 'Live captions' })
     expect(within(words).getByText('Hello')).toBeInTheDocument()
     expect(within(words).getByText(/Water\?/)).toBeInTheDocument()
     expect(speak).toHaveBeenCalledTimes(1) // only the accepted sign is spoken
 
     ws.push({ type: 'utterance_end', utterance_id: 1, signs: 2, composing: true })
-    expect(screen.getByText('Refining the sentence…')).toBeInTheDocument()
+    expect(screen.getByText('Putting the sentence together…')).toBeInTheDocument()
     ws.push({ type: 'sentence', utterance_id: 1, text: 'Hello, water please.', composer: 'llm:openrouter', fallback_reason: null,
       words: [{ segment_id: 1, label: 'HELLO', english: 'Hello', source: 'recognized' }, { segment_id: 2, label: 'WATER', english: 'Water', source: 'chosen_from_context' }] })
+    expect(screen.getByRole('dialog', { name: 'Live translation call' })).toHaveTextContent('Hello, water please.') // subtitle
+    await user.click(screen.getByRole('button', { name: 'Transcript' }))
     const sentences = screen.getByRole('list', { name: 'Translated sentences' })
     expect(within(sentences).getByText('Hello, water please.')).toBeInTheDocument()
     expect(within(sentences).getByText('phrased by openrouter')).toBeInTheDocument()
@@ -100,9 +102,10 @@ describe('live page', () => {
 
     await user.click(screen.getByRole('button', { name: 'End sentence' }))
     expect(ws.sent).toContain(JSON.stringify({ type: 'flush' }))
-    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    await user.click(screen.getByRole('button', { name: 'End call' }))
     expect(ws.sent).toContain(JSON.stringify({ type: 'stop' }))
-    expect(screen.getByRole('button', { name: 'Start live translation' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Last call' })).toBeInTheDocument()
   })
 
   it('explains a denied camera', async () => {

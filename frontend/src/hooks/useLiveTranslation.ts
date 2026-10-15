@@ -7,6 +7,9 @@ import type { LiveCandidate, LiveMessage, LiveSentence, LiveSign } from '../type
 export type LiveStatus = 'off' | 'starting' | 'live' | 'error'
 export type SpeechMode = 'signs' | 'sentences' | 'off'
 
+/** Messages are stamped with the time they arrived so the call view can float and fade them. */
+export type Stamped<T> = T & { at: number }
+
 export interface LiveState {
   status: LiveStatus
   error: string | null
@@ -17,15 +20,16 @@ export interface LiveState {
   signing: boolean
   points: number[][][]
   partial: { segment_id: number; candidates: LiveCandidate[] } | null
-  signs: LiveSign[]
-  sentences: LiveSentence[]
+  signs: Stamped<LiveSign>[]
+  sentences: Stamped<LiveSentence>[]
+  startedAt: number | null
   composing: number[] // utterance ids waiting for their sentence
   utterance: number // current utterance id
 }
 
 export const initialLiveState: LiveState = {
   status: 'off', error: null, notes: [], method: null, composer: null, hands: 0, signing: false, points: [], partial: null,
-  signs: [], sentences: [], composing: [], utterance: 1,
+  signs: [], sentences: [], composing: [], utterance: 1, startedAt: null,
 }
 
 type Action =
@@ -33,7 +37,7 @@ type Action =
   | { type: 'stopped' }
   | { type: 'failed'; message: string }
   | { type: 'clear' }
-  | { type: 'message'; msg: LiveMessage }
+  | { type: 'message'; msg: LiveMessage; at: number }
 
 export function liveReducer(s: LiveState, a: Action): LiveState {
   switch (a.type) {
@@ -49,7 +53,7 @@ export function liveReducer(s: LiveState, a: Action): LiveState {
   const m = a.msg
   switch (m.type) {
     case 'ready':
-      return { ...s, status: 'live', notes: m.notes, method: m.method, composer: m.composer }
+      return { ...s, status: 'live', notes: m.notes, method: m.method, composer: m.composer, startedAt: a.at }
     case 'tracking':
       return { ...s, hands: m.hands, signing: m.state === 'signing', points: m.points ?? s.points }
     case 'sign_started':
@@ -59,11 +63,11 @@ export function liveReducer(s: LiveState, a: Action): LiveState {
     case 'sign_discarded':
       return { ...s, partial: null }
     case 'sign':
-      return { ...s, partial: null, signs: [...s.signs, m].slice(-200), utterance: m.utterance_id }
+      return { ...s, partial: null, signs: [...s.signs, { ...m, at: a.at }].slice(-200), utterance: m.utterance_id }
     case 'utterance_end':
       return { ...s, utterance: m.utterance_id + 1, composing: m.composing ? [...s.composing, m.utterance_id] : s.composing }
     case 'sentence':
-      return { ...s, sentences: [...s.sentences, m].slice(-50), composing: s.composing.filter((u) => u !== m.utterance_id) }
+      return { ...s, sentences: [...s.sentences, { ...m, at: a.at }].slice(-50), composing: s.composing.filter((u) => u !== m.utterance_id) }
     case 'error':
       return m.fatal ? { ...s, status: 'error', error: m.message } : { ...s, error: m.message }
   }
@@ -148,7 +152,7 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
 
   const onMessage = useCallback((msg: LiveMessage) => {
     if (msg.type === 'tracking' || msg.type === 'error') inFlight.current = Math.max(0, inFlight.current - 1)
-    dispatch({ type: 'message', msg })
+    dispatch({ type: 'message', msg, at: Date.now() })
     const { speechMode: mode, speak: say } = speechRef.current
     if (mode === 'signs' && msg.type === 'sign' && msg.status === 'accepted' && msg.english) say(msg.english)
     if (mode === 'sentences' && msg.type === 'sentence' && msg.text) say(msg.text)
