@@ -103,7 +103,8 @@ def main(argv=None) -> int:
     per_label: dict[str, int] = {}
     skipped = 0
     for path, gloss, signer in rows:
-        label = vidx.get(norm(gloss)) if args.asl_citizen else gloss
+        # ASL Citizen numbers sign variants (e.g. HELLO2); fall back to the base gloss.
+        label = (vidx.get(norm(gloss)) or vidx.get(norm(gloss).rstrip("0123456789"))) if args.asl_citizen else gloss
         if label is None or label not in vocab["by_label"]:
             continue
         if args.limit_per_label and per_label.get(label, 0) >= args.limit_per_label:

@@ -88,6 +88,29 @@ From the command line:
 backend/.venv/bin/python scripts/train_recognizer.py --from-db
 ```
 
+### Fastest path: Google's ASL Signs dataset
+
+Google's [ASL Signs](https://www.kaggle.com/competitions/asl-signs) dataset (about 94k clips of 250 signs by 21 Deaf
+signers) ships as MediaPipe landmarks, so no video decoding is needed. 57 of its signs are in the vocabulary
+(`--list-signs` shows the mapping): HELLO, THANK YOU, PLEASE, YES, NO, WATER, EAT, WHERE, WHO, WHY, SICK, HUNGRY, MOM, DAD and more. On kaggle.com,
+join the competition to accept its rules, create an API token (Settings, API, Create New Token, saved to
+`~/.kaggle/kaggle.json`), then:
+
+```bash
+backend/.venv/bin/pip install -r backend/requirements-train.txt
+backend/.venv/bin/kaggle competitions download -c asl-signs -p ~/datasets/asl-signs   # tens of GB
+unzip -q ~/datasets/asl-signs/asl-signs.zip -d ~/datasets/asl-signs
+backend/.venv/bin/python scripts/import_asl_signs.py --root ~/datasets/asl-signs --out data/features/asl-signs.npz
+backend/.venv/bin/python scripts/train_recognizer.py --npz data/features/asl-signs.npz
+# add your own Teach-page clips for signs the dataset lacks (SORRY, HELP, MORE, NAME, FRIEND, ...):
+backend/.venv/bin/python scripts/train_recognizer.py --npz data/features/asl-signs.npz --from-db
+```
+
+The importer runs each clip through the same segment detection and feature code as live recognition. The report
+printed at the end gives top-1 and top-3 accuracy on signers the model never saw during training.
+
+### Other datasets
+
 With a dataset (for example [ASL Citizen](https://www.microsoft.com/en-us/research/project/asl-citizen/), which you
 download yourself and use under its license):
 

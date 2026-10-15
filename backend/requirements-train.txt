@@ -1,0 +1,5 @@
+# Extra packages for training on public datasets (scripts/import_asl_signs.py).
+-r requirements.txt
+pandas==3.0.5
+pyarrow==26.0.0
+kaggle==2.2.4
