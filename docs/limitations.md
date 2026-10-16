@@ -52,6 +52,17 @@
 - Frames go to the ASL Bridge server (not a third party). On a slow CPU fewer frames per second are processed, which
   lowers accuracy for fast signs.
 
+## Conversation
+
+- The agent understands only what the recognizer can read: a small vocabulary of isolated signs, with pauses.
+  The LLM fills in grammar from telegraphic glosses, so its reading can be wrong; the glosses behind each turn
+  are shown in the chat panel.
+- ASL replies are a gloss of vocabulary signs plus fingerspelling. They are not fluent ASL: no grammar from space,
+  facial expression or movement modulation, and the reference recordings show hands and arms only. A sign without
+  a reference recording is shown as text, not signed. Fingerspelling shows letters, not handshapes.
+- Conversation memory lasts for one call and is not stored.
+- With no LLM the replies come from a small phrase table and are generic.
+
 ## Evaluation
 
 - The included numbers come from a **synthetic landmark benchmark** (procedural, non-linguistic prototypes). They

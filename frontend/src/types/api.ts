@@ -218,3 +218,40 @@ export type LiveMessage =
   | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean }
   | LiveSentence
   | { type: 'error'; code: string; message: string; fatal?: boolean }
+
+// ---------------------------------------------------------------- conversation (WebSocket /api/conversation)
+export type ReplyMode = 'asl' | 'words'
+
+export type SignPlanItem =
+  | { kind: 'sign'; label: string; english: string; hint: string | null; has_reference: boolean }
+  | { kind: 'fingerspell'; word: string; letters: string[] }
+
+export interface AgentReply {
+  type: 'agent_reply'
+  utterance_id: number
+  kind: 'greeting' | 'reply' | 'clarify'
+  text: string
+  gloss: string[]
+  signs: SignPlanItem[]
+  agent: string
+  understood: string | null
+  words: { segment_id: number; label: string; english: string; source: 'recognized' | 'chosen_from_context' | 'confirmed' }[]
+  options: { label: string; english: string }[]
+  steps: { tool: string; summary: string; error?: boolean }[]
+  confidence: 'clear' | 'partial' | 'unclear' | 'typed' | 'confirmed' | null
+  fallback_reason: string | null
+  latency_ms: number | null
+}
+
+export type ConversationMessage =
+  | AgentReply
+  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' }
+  | { type: 'settings'; reply_mode: ReplyMode }
+
+/** A reference recording of one sign: 2D landmarks per frame, from the signer's point of view. */
+export interface SignReference {
+  label: string
+  fps: number
+  source?: string
+  frames: { hands: { left?: number[][] | null; right?: number[][] | null }; pose: number[][] | null }[]
+}

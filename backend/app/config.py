@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     live_max_sessions: int = 2  # concurrent live streams; each runs MediaPipe on every frame
     live_max_frame_bytes: int = 1_500_000
 
+    # Conversation mode (WebSocket /api/conversation)
+    conversation_max_steps: int = 4  # LLM tool calls per turn (remember / lookup_signs, then reply or ask_to_repeat)
+
     # Agent / harness limits
     agent_max_iterations: int = 5
     agent_max_recognition_runs: int = 4
@@ -71,6 +74,11 @@ class Settings(BaseSettings):
     @property
     def model_dir(self) -> Path:
         return self.data_dir / "models"
+
+    @property
+    def sign_refs_dir(self) -> Path:
+        """Reference landmark recordings the agent's ASL replies are animated from (scripts/export_sign_refs.py)."""
+        return self.data_dir / "sign_refs"
 
     @property
     def mediapipe_dir(self) -> Path:

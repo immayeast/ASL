@@ -101,6 +101,32 @@ backend/.venv/bin/python scripts/prepare_dataset.py --csv clips.csv --out data/f
 The training report uses a signer-independent held-out split whenever two or more signers are present. The model is
 written to `backend/data/models/sign_classifier.joblib` and picked up without a restart.
 
+## Talk with the agent (signed conversation)
+
+The **Talk** page (the start page) is a video call with the agent. You sign, pause, and ASL Bridge answers: as a
+caption and spoken aloud (**Words**), or played back as signs in its own video tile (**ASL**). It uses the same
+camera stream, segmentation and recognizer as live translation (`WS /api/conversation`), but each utterance goes to a
+conversation agent instead of the sentence composer.
+
+- **It keeps the conversation.** Each turn sees the recent exchange and facts it chose to remember about you (for
+  example your name), so it can answer follow-ups.
+- **It works with tools.** With an LLM configured (Anthropic or OpenRouter), the agent runs a short tool loop:
+  `remember` a fact, `lookup_signs` to check which words it can sign, then either `reply` or `ask_to_repeat`.
+  Every call is validated (it cannot change a sign the recognizer accepted, and can only pick or offer the
+  recognizer's own candidates); a rejected call is fed back so it can correct itself. The chat panel shows what it did.
+- **It asks when unsure.** If nothing in an utterance was recognized it asks you to sign again without calling the
+  LLM. If a sign was uncertain it can ask "water or eat?" and you answer by tapping. After two questions in a row
+  it stops asking and suggests typing.
+- **You can type instead** with the keyboard button, for words the recognizer does not know.
+- **ASL replies** are an ASL gloss. Vocabulary signs are animated from a reference landmark recording when one
+  exists, otherwise shown as the gloss with how it is produced; other words are fingerspelled letter by letter. To
+  get animations, export reference recordings from Google's ASL Signs dataset (same download as the training
+  importer): `python scripts/export_sign_refs.py --root ~/datasets/asl-signs`. They go to `backend/data/sign_refs/`
+  and stay local.
+
+Without an API key the agent still works offline from a small phrase table, and still asks when a sign is
+uncertain. Only sign labels, scores and typed text are sent to the LLM.
+
 ## Live translation (while you sign)
 
 The **Live** page translates as the person signs instead of after a recording. It looks like a video call: the
@@ -206,6 +232,8 @@ upload limits, agent budgets, timeouts, demo mode, LLM provider and model, CORS 
 | `GET /api/sessions`, `DELETE /api/sessions`, `DELETE /api/sessions/{id}` | history and deletion |
 | `GET /api/evaluation/summary` | live and stored evaluation figures |
 | `GET/POST/DELETE /api/training/samples`, `POST /api/training/train` | Teach page |
+| `WS /api/conversation` | signed conversation: everything `/api/live` accepts, plus `{"type": "text", "text"}`, `{"type": "choose", "label"}` and `{"type": "settings", "reply_mode": "asl" \| "words"}`; receives the live messages (without `sentence`) plus `agent_thinking`, `agent_reply` and `settings` |
+| `GET /api/signs`, `GET /api/signs/plan?gloss=`, `GET /api/signs/{label}/reference` | signable vocabulary, gloss to sign plan, reference landmark recording |
 | `WS /api/live` | live translation: send frames (8-byte little-endian float64 time in ms + JPEG) or `{"type": "landmarks"}`, `{"type": "flush"}`, `{"type": "stop"}`; receive `ready`, `tracking`, `sign_started`, `partial`, `sign`, `utterance_end`, `sentence`, `error` |
 
 Errors are `{"error": {"code", "message"}}` with a stable code (for example `type_mismatch`, `video_too_long`).

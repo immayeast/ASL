@@ -112,9 +112,34 @@ connection, limited by `ASL_LIVE_MAX_SESSIONS`.
    validated (accepted labels unchanged, picks only from offered candidates); otherwise the rule composer joins the
    accepted glosses. The result is sent as `sentence`.
 
+## Conversation
+
+`WS /api/conversation` serves one `ConversationSession` (`backend/app/services/conversation.py`): a
+`LiveTranslator` for the camera stream plus a `ConversationAgent` (`backend/app/agent/conversation.py`) with its
+own memory. It shares the live-stream limit.
+
+1. Frames go through the live pipeline above. At each `utterance_end` the session builds an agent input from the
+   accepted and uncertain signs, or, when every sign was unreadable, an empty input that counts the misses. Typed
+   messages (`text`) and answers to a question (`choose`) are inputs too.
+2. Inputs are queued and answered one at a time by a worker task, so each turn sees the memory of the ones before.
+   The page gets `agent_thinking` at once and `agent_reply` when the turn ends.
+3. The agent grades the input (`clear`, `partial`, `unclear`, `typed`, `confirmed`). An unclear input is answered
+   with a request to repeat, without the LLM. Otherwise the LLM runs a tool loop of at most
+   `ASL_CONVERSATION_MAX_STEPS` calls over `remember`, `lookup_signs`, `reply` and `ask_to_repeat` (the last
+   step only offers the two terminal tools). The prompt holds the remembered facts, the last 12 turns and the
+   number of questions asked in a row. Each call is validated like the composer's (accepted signs unchanged,
+   choices only from the recognizer's candidates, options only from the asked sign's candidates, at most two
+   questions in a row); a rejected call becomes an observation for the next step. Provider errors or no valid
+   answer fall back to `RuleResponder`.
+4. The reply's ASL gloss is turned into a sign plan (`backend/app/agent/signing.py`): vocabulary labels become
+   signs (animated from `<data_dir>/sign_refs/<LABEL>.json` when present, from `scripts/export_sign_refs.py`),
+   everything else is fingerspelled.
+
 ## Memory
 
 - Session memory: each session's state, attempts and full trace in SQLite.
+- Conversation memory: the turns, remembered facts and open question of one conversation, kept in memory for the
+  length of the call only.
 - Feedback memory: verdicts and corrections from the result screen, summarized on the Evaluation page.
 - Training samples: landmark features (never video) recorded with consent on the Teach page.
 - Evaluation memory: each `agent_eval.py` run stores its summary, shown on the Evaluation page.
@@ -124,10 +149,10 @@ connection, limited by `ASL_LIVE_MAX_SESSIONS`.
 | Path | Contents |
 |---|---|
 | `backend/app/vision/` | media validation, MediaPipe wrapper, quality and segmentation, live segmentation, features, recognizers, training |
-| `backend/app/agent/` | state, policy, tools, planners, controller, live sentence composer |
+| `backend/app/agent/` | state, policy, tools, planners, controller, live sentence composer, conversation agent, ASL sign plans |
 | `backend/app/harness/` | tool registry, executor, tracer, stores |
 | `backend/app/llm/` | Anthropic and OpenRouter providers |
-| `backend/app/services/` | session orchestration, media handling, live translation |
+| `backend/app/services/` | session orchestration, media handling, live translation, conversation sessions |
 | `backend/app/api/routes.py` | HTTP endpoints |
 | `frontend/src/` | pages, components, hooks, API client |
 | `evaluation/` | synthetic benchmark, baseline vs agent evaluation, demo fixtures |

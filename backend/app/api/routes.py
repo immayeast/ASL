@@ -9,7 +9,9 @@ from fastapi import APIRouter, File, Form, Request, UploadFile, WebSocket, WebSo
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from ..agent.signing import plan_signs
 from ..models.schemas import ClarificationIn, CreateSessionIn, FeedbackIn, InterpretIn, SessionOut, SessionSummary, TraceEvent
+from ..services.conversation import ConversationSession
 from ..services.live import LiveInputError, parse_text_message
 from ..vision.landmarks import LandmarkModelMissing
 from ..vision.recognizer import load_demo_scenarios
@@ -126,6 +128,31 @@ def train(request: Request):
     return svc(request).train()
 
 
+# ---------------------------------------------------------------- ASL replies
+@router.get("/signs")
+def signs(request: Request):
+    """The vocabulary the agent can sign, and which signs have a reference recording to animate."""
+    s = svc(request)
+    refs = set(s.sign_library.labels())
+    return {"signs": [{"label": v["label"], "english": v["english"], "hint": v.get("hint"), "has_reference": v["label"] in refs}
+                      for v in s.vocab["signs"]]}
+
+
+@router.get("/signs/plan")
+def sign_plan(request: Request, gloss: str):
+    """Turn a comma-separated gloss into a playable sign plan (labels, or fingerspelling for other words)."""
+    s = svc(request)
+    return {"signs": plan_signs([g for g in gloss.split(",")][:32], s.vocab, s.sign_library)}
+
+
+@router.get("/signs/{label}/reference")
+def sign_reference(label: str, request: Request):
+    ref = svc(request).sign_library.get(label)
+    if ref is None:
+        return JSONResponse(status_code=404, content={"error": {"code": "not_found", "message": f"No reference recording for {label}."}})
+    return ref
+
+
 # ---------------------------------------------------------------- live translation
 def _origin_allowed(ws: WebSocket) -> bool:
     """Browsers do not apply CORS to WebSockets, so check the Origin header here: same host, or a configured origin."""
@@ -209,3 +236,104 @@ async def live(ws: WebSocket):
         if pending:
             await asyncio.wait(pending, timeout=service.settings.llm_timeout_s + 5)
         await run_in_threadpool(service.close_live, tr)
+
+
+# ---------------------------------------------------------------- conversation
+@router.websocket("/conversation")
+async def conversation(ws: WebSocket):
+    """A signed conversation with the agent. Accepts everything /api/live accepts, plus JSON
+    {"type": "text", "text"} (typed instead of signed), {"type": "choose", "label": str | null} (answer to the
+    agent's clarification question) and {"type": "settings", "reply_mode": "asl" | "words"}. Sends everything
+    /api/live sends except "sentence", plus agent_thinking, agent_reply and settings."""
+    if not _origin_allowed(ws):
+        await ws.close(code=1008, reason="origin not allowed")
+        return
+    service = ws.app.state.service
+    conv: ConversationSession | None = await run_in_threadpool(service.open_conversation)
+    await ws.accept()
+    if conv is None:
+        await ws.send_json({"type": "error", "code": "busy", "message": "Too many live streams are open. Close another tab and try again."})
+        await ws.close(code=1013)
+        return
+    send_lock = asyncio.Lock()
+    turns: asyncio.Queue = asyncio.Queue()
+
+    async def send(msg: dict) -> None:
+        async with send_lock:
+            await ws.send_json(msg)
+
+    async def agent_worker() -> None:
+        """Answers utterances one at a time, in order, so each turn sees the memory of the ones before it."""
+        while True:
+            inp = await turns.get()
+            try:
+                if inp is None:
+                    return
+                reply = await run_in_threadpool(conv.respond, inp)
+                await send(reply)
+            except Exception:  # the socket may have closed while the agent was answering
+                log.debug("could not deliver agent reply %s", getattr(inp, "utterance_id", None), exc_info=True)
+            finally:
+                turns.task_done()
+
+    async def enqueue(inputs) -> None:
+        for inp in inputs:
+            await send({"type": "agent_thinking", "utterance_id": inp.utterance_id, "input": inp.kind})
+            turns.put_nowait(inp)
+
+    worker = asyncio.create_task(agent_worker())
+    try:
+        await send(conv.ready_message())
+        await send(await run_in_threadpool(conv.greeting))
+        while True:
+            m = await ws.receive()
+            if m["type"] == "websocket.disconnect":
+                break
+            out, kind = None, None
+            try:
+                if m.get("bytes") is not None:
+                    out = await run_in_threadpool(conv.tr.on_frame_packet, m["bytes"])
+                else:
+                    msg = parse_text_message(m.get("text") or "")
+                    kind = msg["type"]
+                    if kind == "landmarks":
+                        out = await run_in_threadpool(conv.tr.on_landmarks, msg)
+                    elif kind in ("flush", "stop"):
+                        out = await run_in_threadpool(conv.tr.flush)
+                    elif kind == "text":
+                        await enqueue([conv.text_input(msg)])
+                    elif kind == "choose":
+                        await enqueue([await run_in_threadpool(conv.choice_input, msg)])
+                    elif kind == "settings":
+                        await send(conv.set_reply_mode(msg))
+                    else:
+                        raise LiveInputError("bad_message", f"Unknown message type '{kind}'.")
+                    if kind == "stop":
+                        for x in out.messages:
+                            await send(x)
+                        await enqueue(conv.utterances(out))
+                        turns.put_nowait(None)
+                        await asyncio.wait_for(asyncio.shield(worker), timeout=service.settings.llm_timeout_s * 2 + 5)
+                        await ws.close()
+                        break
+            except LiveInputError as e:
+                await send({"type": "error", "code": e.code, "message": e.message})
+                continue
+            except LandmarkModelMissing as e:
+                await send({"type": "error", "code": "mediapipe_missing", "message": str(e), "fatal": True})
+                await ws.close(code=1011)
+                break
+            if out is not None:
+                for x in out.messages:
+                    await send(x)
+                await enqueue(conv.utterances(out))
+    except (WebSocketDisconnect, asyncio.TimeoutError):
+        pass
+    finally:
+        if not worker.done():
+            turns.put_nowait(None)
+            try:
+                await asyncio.wait_for(worker, timeout=service.settings.llm_timeout_s * 2 + 5)
+            except asyncio.TimeoutError:
+                worker.cancel()
+        await run_in_threadpool(service.close_live, conv)

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSystem } from './hooks/useSystem'
 import { AboutPage } from './pages/AboutPage'
+import { ConversationPage } from './pages/ConversationPage'
 import { EvaluationPage } from './pages/EvaluationPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { InterpretPage } from './pages/InterpretPage'
@@ -8,8 +9,9 @@ import { LivePage } from './pages/LivePage'
 import { TeachPage } from './pages/TeachPage'
 
 const ROUTES = [
-  { path: '/', label: 'Interpret' },
-  { path: '/live', label: 'Live' },
+  { path: '/', label: 'Talk' },
+  { path: '/live', label: 'Live captions' },
+  { path: '/interpret', label: 'Interpret a clip' },
   { path: '/history', label: 'History' },
   { path: '/evaluation', label: 'Evaluation' },
   { path: '/teach', label: 'Teach' },
@@ -71,7 +73,8 @@ export default function App() {
             {error}
           </p>
         )}
-        {current.path === '/' && <InterpretPage system={system} />}
+        {current.path === '/' && <ConversationPage />}
+        {current.path === '/interpret' && <InterpretPage system={system} />}
         {current.path === '/live' && <LivePage />}
         {current.path === '/history' && <HistoryPage />}
         {current.path === '/evaluation' && <EvaluationPage />}

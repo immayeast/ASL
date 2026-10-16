@@ -13,7 +13,9 @@ import joblib
 import numpy as np
 
 from ..agent.controller import AgentController
+from ..agent.conversation import ConversationAgent
 from ..agent.planner import LLMPlanner, RulePlanner
+from ..agent.signing import SignLibrary
 from ..agent.state import AgentState, Budget
 from ..agent.tools.core import RunContext, build_registry
 from ..config import Settings
@@ -29,6 +31,7 @@ from ..vision.features import InsufficientLandmarks
 from ..vision.recognizer import MODEL_FILE, build_recognizers, load_demo_scenarios, load_vocabulary
 from ..vision.training import Sample, train_bundle
 from . import media_service
+from .conversation import ConversationSession
 from .live import LiveTranslator
 
 log = logging.getLogger(__name__)
@@ -63,6 +66,7 @@ class InterpretationService:
         self.recognizer_factory = build_recognizers  # overridable in tests
         self.landmarker_factory = None  # overridable in tests (live frames without MediaPipe)
         self._live_slots = threading.BoundedSemaphore(settings.live_max_sessions)
+        self.sign_library = SignLibrary(settings.sign_refs_dir)
 
     # ------------------------------------------------------------------ helpers
     def planner(self):
@@ -265,7 +269,16 @@ class InterpretationService:
             self._live_slots.release()
             raise
 
-    def close_live(self, tr: LiveTranslator) -> None:
+    def open_conversation(self) -> ConversationSession | None:
+        """A signed conversation with the agent: a live translator plus a conversation agent with its own memory.
+        Shares the live-stream limit; callers must pass it to :meth:`close_live` when the stream ends."""
+        tr = self.open_live()
+        if tr is None:
+            return None
+        agent = ConversationAgent(self.vocab, self.provider, max_steps=self.settings.conversation_max_steps)
+        return ConversationSession(tr, agent, self.sign_library)
+
+    def close_live(self, tr: LiveTranslator | ConversationSession) -> None:
         try:
             tr.close()
         finally:
