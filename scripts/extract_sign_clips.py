@@ -113,11 +113,27 @@ def main(argv=None) -> int:
         from app.vision import sign_model as M
         new = sorted(found - set(M.SIGNS))
         print(f"New signs found ({len(new)}): {' '.join(new)}")
-        print(f"Not in the dataset ({len(targets - found)}): {' '.join(sorted(targets - found))}")
+        missing = sorted(targets - found)
+        print(f"Not in the dataset ({len(missing)}): {' '.join(missing)}")
+        glosses = sorted({g for _, _, g, _ in rows})
+        hints = []
+        for t in missing:  # dataset names that might be the same sign under another word form
+            near = [g for g in glosses if len(t) >= 3 and (norm(g).startswith(t) or t.startswith(norm(g))) and len(norm(g)) >= 3]
+            if near:
+                hints.append(f"{t}: {', '.join(near[:4])}")
+        if hints:
+            print("Possible matches for missing signs (check before adding aliases):\n  " + "\n  ".join(hints))
         by_split = Counter(split for split, *_ in keep)
         print("Clips per split: " + ", ".join(f"{k} {v}" for k, v in sorted(by_split.items())))
         return 0
 
+    from app.config import Settings
+    from app.services.live import FACE_MODEL, HAND_MODEL, POSE_MODEL
+
+    mp_dir = Settings().mediapipe_dir
+    missing = [m for m in (HAND_MODEL, POSE_MODEL, FACE_MODEL) if not (mp_dir / m).exists()]
+    if missing:  # without them the clips would silently lack the body or the face
+        raise SystemExit(f"Missing {', '.join(missing)} in {mp_dir}. Run: python scripts/download_models.py")
     todo = []
     for split, video, _sign, _signer in keep:
         (args.out / split).mkdir(parents=True, exist_ok=True)

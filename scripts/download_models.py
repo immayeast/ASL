@@ -1,6 +1,8 @@
 """Download the MediaPipe model assets (Apache-2.0, published by Google) into backend/assets/mediapipe."""
 from __future__ import annotations
 
+import shutil
+import ssl
 import sys
 import urllib.request
 from pathlib import Path
@@ -16,6 +18,24 @@ MODELS = {
 }
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """Python from python.org on macOS ships without root certificates until "Install Certificates.command" is
+    run; certifi's bundle (installed with the backend's requirements) works either way."""
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+def fetch(url: str, target: Path) -> None:
+    tmp = target.with_suffix(target.suffix + ".part")
+    with urllib.request.urlopen(url, context=_ssl_context(), timeout=60) as r, tmp.open("wb") as fh:
+        shutil.copyfileobj(r, fh)
+    tmp.replace(target)
+
+
 def main() -> int:
     DEST.mkdir(parents=True, exist_ok=True)
     for name, url in MODELS.items():
@@ -25,7 +45,7 @@ def main() -> int:
             continue
         print(f"fetch   {name} ...", flush=True)
         try:
-            urllib.request.urlretrieve(url, target)
+            fetch(url, target)
         except Exception as e:  # noqa: BLE001
             print(f"FAILED  {name}: {e}", file=sys.stderr)
             return 1

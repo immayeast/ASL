@@ -16,7 +16,7 @@ from app.vision import sign_model as M  # noqa: E402
 # Everyday conversation signs the published model does not know. Matched against the dataset's gloss names
 # (case, spaces, punctuation and numbered variants like HELLO2 ignored); the extract step reports which exist.
 EXTRA_SIGNS = """
-want need you me i your name nice meet help sorry friend good great ok welcome excuse what how when which
+want need you me your name nice meet help sorry friend good great ok welcome excuse what how when which
 know understand learn sign again slow deaf hearing hard_of_hearing interpreter work school teacher student class
 doctor hospital family sister son daughter wife husband baby people love feel tired sick hurt pain cold warm
 eat lunch dinner breakfast coffee tea juice beer restaurant bathroom house apartment money buy pay cost
@@ -31,7 +31,10 @@ proud interesting favorite think believe remember forget tell ask show bring sen
 ALIASES = {"thank": "thankyou", "mine": "minemy", "my": "minemy", "we": "weus", "us": "weus", "he": "hesheit",
            "she": "hesheit", "it": "hesheit", "window": "glasswindow", "television": "TV", "tv": "TV",
            "telephone": "callonphone", "ouch": "owie", "fries": "frenchfries", "icecream": "icecream",
-           "haveto": "haveto", "mustmust": "haveto", "toilet": "potty"}
+           "haveto": "haveto", "must": "haveto", "toilet": "potty", "mother": "mom", "father": "dad",
+           "grandmother": "grandma", "grandfather": "grandpa", "shoes": "shoe", "eyes": "eye", "teeth": "tooth",
+           "foot": "feet", "wakeup": "wake", "small": "little", "shop": "store", "cop": "police", "kitten": "kitty",
+           "nut": "nuts", "pajama": "pajamas", "lookat": "look", "puppydog": "puppy"}
 
 # the Holistic points either model reads: the published one's lips, hands and arms, plus the body-relative
 # model's upper body, eyebrows and eyes
