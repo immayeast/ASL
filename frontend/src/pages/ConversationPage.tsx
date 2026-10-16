@@ -82,6 +82,7 @@ function HowItDecided({ reply }: { reply: AgentReply }) {
       {reply.words.some(unsure) && <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-200">guessed a sign, tap it to fix</span>}
       <span>{reply.agent === 'rule' ? 'offline replies' : reply.agent.replace('llm:', 'via ')}</span>
       {reply.fallback_reason && <span title={reply.fallback_reason}>(fallback)</span>}
+      {reply.latency_ms != null && <span title="Time the agent took to answer">{(reply.latency_ms / 1000).toFixed(1)} s</span>}
     </p>
   )
 }

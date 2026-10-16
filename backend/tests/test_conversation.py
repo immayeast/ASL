@@ -118,23 +118,21 @@ def test_typed_message_gets_a_reply(vocab):
 
 
 # ---------------------------------------------------------------- LLM agent
-def test_llm_agent_uses_tools_then_replies_with_memory(vocab):
+def test_llm_agent_replies_in_one_call_and_remembers(vocab):
     p = ScriptedProvider(
-        ("remember", {"fact": "The signer's name is Sam."}),
-        ("lookup_signs", {"words": ["hello", "Sam"]}),
         ("reply", {"understood": "Hello, I want water.", "choices": [{"segment_id": 1, "label": "HELLO"}, {"segment_id": 2, "label": "WATER"}],
-                   "text": "Hi Sam! I'll get you some water.", "asl_gloss": ["HELLO", "FS:SAM", "WATER", "GIVE", "NOTASIGN"]}),
+                   "text": "Hi Sam! I'll get you some water.", "asl_gloss": ["HELLO", "FS:SAM", "WATER", "GIVE", "NOTASIGN"],
+                   "remember": ["The signer's name is Sam."]}),
     )
     a = ConversationAgent(vocab, p)
     r = a.turn(signs_input(HELLO, UNSURE))
     assert r.kind == "reply" and r.agent == "llm:fake" and r.fallback_reason is None
+    assert len(p.prompts) == 1 and p.tools[0] == ["reply"]  # the vocabulary is in the prompt, so no lookups
     assert r.words[1] == {"segment_id": 2, "label": "WATER", "english": "Water", "source": "chosen_from_context",
                          "status": "uncertain", "alternatives": [{"label": "EAT", "english": "Eat"}]}
     assert r.gloss[-1] == "FS:NOTASIGN"  # unknown labels are fingerspelled, not trusted
-    assert [s["tool"] for s in r.steps] == ["remember", "lookup_signs", "reply"]
+    assert [s["tool"] for s in r.steps] == ["remember", "reply"]
     assert a.memory.facts == ["The signer's name is Sam."]
-    obs = p.prompts[2].split("Results of your tool calls this turn (JSON):\n")[1]
-    assert json.loads(obs)[1]["result"] == {"hello": "HELLO", "Sam": "fingerspell"}
     assert "landmarks" not in p.prompts[0] and json.loads(p.prompts[0].split("\n")[3])["signs"][1]["candidates"][1]["label"] == "EAT"
     # the next turn sees the fact and the previous exchange
     p.calls.append(("reply", {"understood": "Thank you.", "choices": [{"segment_id": 3, "label": "THANK_YOU"}],
@@ -142,6 +140,18 @@ def test_llm_agent_uses_tools_then_replies_with_memory(vocab):
     a.turn(signs_input(UtteranceSign(3, "accepted", "THANK_YOU", "Thank you", 0.9), uid=2))
     ctx = json.loads(p.prompts[-1].split("\n")[1])
     assert ctx["facts_about_signer"] == ["The signer's name is Sam."] and ctx["recent_turns"][-1]["text"].startswith("Hi Sam")
+
+
+def test_llm_agent_can_look_up_signs_when_the_vocabulary_is_large(vocab, monkeypatch):
+    monkeypatch.setattr("app.agent.conversation.INLINE_VOCAB_LIMIT", 3)
+    p = ScriptedProvider(
+        ("lookup_signs", {"words": ["hello", "Sam"]}),
+        ("reply", {"understood": "Hello.", "choices": [{"segment_id": 1, "label": "HELLO"}], "text": "Hi Sam!", "asl_gloss": ["HELLO", "FS:SAM"]}),
+    )
+    r = ConversationAgent(vocab, p).turn(signs_input(HELLO))
+    assert p.tools[0] == ["reply", "lookup_signs"] and [s["tool"] for s in r.steps] == ["lookup_signs", "reply"]
+    obs = p.prompts[1].split("Results of your tool calls this turn (JSON):\n")[1]
+    assert json.loads(obs)[0]["result"] == {"hello": "HELLO", "Sam": "fingerspell"}
 
 
 def test_llm_agent_corrects_itself_after_a_rejected_call(vocab):
@@ -164,8 +174,9 @@ def test_llm_agent_never_asks_it_answers(vocab):
     assert r.kind == "reply" and r.words[1]["label"] is None and r.words[1]["source"] == "left_out"
 
 
-def test_last_step_only_offers_terminal_tools_and_falls_back(vocab):
-    p = ScriptedProvider(*[("remember", {"fact": f"f{i}"}) for i in range(4)])
+def test_last_step_only_offers_terminal_tools_and_falls_back(vocab, monkeypatch):
+    monkeypatch.setattr("app.agent.conversation.INLINE_VOCAB_LIMIT", 3)
+    p = ScriptedProvider(*[("lookup_signs", {"words": [f"w{i}"]}) for i in range(4)])
     r = ConversationAgent(vocab, p, max_steps=4).turn(signs_input(HELLO))
     assert p.tools[-1] == ["reply"]
     assert r.agent == "rule" and "no valid reply" in r.fallback_reason
@@ -242,3 +253,13 @@ def test_conversation_signs_and_sign_references_endpoints(app, settings):
         assert c.get("/api/signs/GOOD/reference").status_code == 404
         plan = c.get("/api/signs/plan", params={"gloss": "HELLO,FS:AB"}).json()["signs"]
         assert [p["kind"] for p in plan] == ["sign", "fingerspell"]
+
+
+def test_conversation_can_use_its_own_faster_model(settings, monkeypatch):
+    from app.llm.providers import build_provider
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    s = settings.model_copy(update={"llm_provider": "anthropic", "conversation_anthropic_model": "claude-haiku-5-5"})
+    assert build_provider(s).model == "claude-opus-5-5"
+    assert build_provider(s, conversation=True).model == "claude-haiku-5-5"
+    assert build_provider(settings.model_copy(update={"llm_provider": "anthropic"}), conversation=True).model == "claude-opus-5-5"

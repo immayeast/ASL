@@ -201,7 +201,7 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
 # and repetitions as part of a sign: open a sign as soon as a hand comes into view, keep more lead-in, and let a sign
 # pause a little longer before closing it. Tuned on real WLASL clips (evaluation/wlasl_eval.py) with the published
 # model: top-1 37% -> 46% (the whole-clip ceiling), one segment per single-sign clip 90% -> 98%.
-TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0)
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=1000.0)
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 

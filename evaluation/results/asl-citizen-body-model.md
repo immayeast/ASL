@@ -34,3 +34,13 @@ still download, streamed through the app's live segmenter at 15 frames per secon
 Live numbers use hand detection at 0.35 confidence (0.5 gave 66% / 80% with our model) and the hand-entry trigger
 (a sign opens as soon as a hand comes into view; without it, 64% / 79%). Longer or shorter pre-roll and pauses
 (400 to 900 ms, 250 to 500 ms) changed live top-1 by at most one clip, so the segmenter settings were kept.
+
+Two later changes to how a live sign is scored, same clips:
+
+| Live, our model | Top-1 | Top-5 |
+|---|---|---|
+| As above | 67% | 83% |
+| + average over trims of the sign's start and end (`ASL_SIGN_CROPS`) | 70% | 84% |
+| + lighter prior on uncommon signs for a trained model (0.3 instead of 0.1) | 74% | 86% |
+
+With the lighter prior, everyday signs stay at 76% top-1 and the rest rise from 61% to 72%.

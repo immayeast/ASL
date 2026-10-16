@@ -124,7 +124,12 @@ class OpenRouterProvider(LLMProvider):
         return ToolCall(fn["name"], args, (msg.get("content") or "").strip(), data.get("model", self.model), data.get("usage") or {})
 
 
-def build_provider(settings: Settings) -> LLMProvider | None:
+def build_provider(settings: Settings, conversation: bool = False) -> LLMProvider | None:
+    """The configured provider; ``conversation`` picks the conversation agent's model when one is set."""
+    if conversation:
+        settings = settings.model_copy(update={
+            "anthropic_model": settings.conversation_anthropic_model or settings.anthropic_model,
+            "openrouter_model": settings.conversation_openrouter_model or settings.openrouter_model})
     choice = settings.llm_provider
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()

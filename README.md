@@ -149,8 +149,11 @@ conversation agent instead of the sentence composer.
 
 - **It keeps the conversation.** Each turn sees the recent exchange and facts it chose to remember about you (for
   example your name), so it can answer follow-ups.
-- **It works with tools.** With an LLM configured (Anthropic or OpenRouter), the agent runs a short tool loop:
-  `remember` a fact, `lookup_signs` to check which words it can sign, then `reply`.
+- **It answers in one call.** With an LLM configured (Anthropic or OpenRouter), the agent answers with a single
+  `reply` call that also carries any facts to remember (`lookup_signs` is offered only for vocabularies too large to
+  list). The chat panel shows how long each answer took. For quicker answers, give the conversation a faster
+  model than the planner: `ASL_CONVERSATION_ANTHROPIC_MODEL=claude-haiku-5-5` (or
+  `ASL_CONVERSATION_OPENROUTER_MODEL=anthropic/claude-haiku-5.5`).
   Every call is validated (it cannot change a sign the recognizer accepted, and can only pick the
   recognizer's own candidates); a rejected call is fed back so it can correct itself. The chat panel shows what it did.
 - **It infers unclear signs from context.** For each sign it gets the recognizer's top five guesses with

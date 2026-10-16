@@ -8,11 +8,12 @@ pauses, a typed message, or the answer to a clarification question):
    (nothing usable). An unclear utterance never reaches the LLM: the signer gets a short
    "didn't catch that" hint (a ``missed`` reply, not spoken), and after two in a row a
    suggestion to type instead.
-2. **Decide and act.** The LLM works in a short tool loop (at most ``max_steps`` calls):
-   ``remember`` stores a fact about the signer in conversation memory, ``lookup_signs``
-   checks which English words have a sign it can produce, and ``reply`` ends the turn with
-   what it understood, which candidate it picked for each uncertain sign (inferred from the
-   conversation), and its answer in English and as an ASL gloss. It never stops to ask what a
+2. **Decide and act.** The signer is waiting on a live call, so the LLM normally answers in
+   one ``reply`` call: what it understood, which candidate it picked for each uncertain sign
+   (inferred from the conversation), its answer in English and as an ASL gloss, and any new
+   facts about the signer to remember. ``lookup_signs`` (which English words have a sign it can
+   produce) is offered only when the vocabulary is too large to list in the prompt. At most
+   ``max_steps`` calls are made. It never stops to ask what a
    sign was: every word of its reading comes back with the recognizer's alternatives, and the
    signer can tap one to fix it (:meth:`ConversationAgent.correction_input`), which starts a
    short re-answer turn. Every call is validated; a rejected call is fed back as an
@@ -228,18 +229,16 @@ class RuleResponder:
 # ---------------------------------------------------------------- LLM agent
 SYSTEM_PROMPT = """You are ASL Bridge, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
 A sign recognizer turns each utterance into ASL glosses (one per sign, in signing order). It recognizes isolated signs from a fixed
-vocabulary (up to a few hundred everyday signs) and is right about three times in four on the first guess and nine times in ten
+vocabulary (a few hundred everyday signs) and is right about two times in three on the first guess and five times in six
 within its top five, so what you receive is a rough, telegraphic version of what was signed. ASL grammar differs from English
 (topic first, no articles, little tense marking), so rebuild the English meaning rather than reading the glosses word by word.
 Sometimes the signer types instead.
 
 Each turn, work out what the signer most likely meant, using the conversation so far, then answer them.
 
-Tools:
-- remember(fact): save a durable fact about the signer (their name, a preference, what they need). Use it when you learn one.
-- lookup_signs(words): check which English words you can sign back (vocabulary label) and which must be fingerspelled.
-- reply(...): ends the turn. Give what you understood, your choice for every sign, your reply in English, and your reply as an ASL gloss.
-  It is the only way to end a turn.
+Answer with one reply call: what you understood, your choice for every sign, your reply in English, your reply as an ASL gloss,
+and in "remember" any new durable fact about the signer (their name, a preference, what they need). The signer is waiting on a
+live call, so reply right away.{lookup_note}
 
 Rules for understanding:
 - Signs marked "accepted" must be kept as signed. For signs marked "uncertain", pick the candidate that fits the conversation, or null
@@ -268,13 +267,10 @@ REPLY_MODE_NOTE = {
     "words": "- The signer has chosen replies in words (captions and speech); the gloss is still required but secondary.",
 }
 
+LOOKUP_NOTE = ("\nOnly if you need it before replying: lookup_signs(words) tells which English words you can sign back "
+               "(vocabulary label) and which must be fingerspelled; unknown gloss words are fingerspelled anyway.")
+
 TOOLS = {
-    "remember": {
-        "name": "remember",
-        "description": "Save a durable fact about the signer to conversation memory (for example their name). Does not end the turn.",
-        "schema": {"type": "object", "properties": {"fact": {"type": "string", "description": "One short fact, under 200 characters."}},
-                   "required": ["fact"]},
-    },
     "lookup_signs": {
         "name": "lookup_signs",
         "description": "For each English word, return the vocabulary label you can sign, or that it must be fingerspelled. Does not end the turn.",
@@ -298,6 +294,8 @@ TOOLS = {
                 "text": {"type": "string", "description": "Your reply in English."},
                 "asl_gloss": {"type": "array", "items": {"type": "string"},
                               "description": "Your reply as ASL gloss: vocabulary labels, or FS:WORD to fingerspell."},
+                "remember": {"type": "array", "items": {"type": "string"}, "maxItems": 3,
+                             "description": "New durable facts about the signer, one short sentence each (empty if none)."},
             },
             "required": ["understood", "choices", "text", "asl_gloss"],
         },
@@ -416,24 +414,24 @@ class ConversationAgent:
         system = self._system()
         for step in range(self.max_steps):
             last = step == self.max_steps - 1
-            tools = [TOOLS["reply"]] if last else list(TOOLS.values())
+            # one call per turn: reply carries the facts to remember; lookup_signs only when the vocabulary is not in the prompt
+            tools = [TOOLS["reply"]] if last or not self._large_vocab else [TOOLS["reply"], TOOLS["lookup_signs"]]
             try:
                 call = self.provider.choose_tool(system, self._user_message(inp, observations), tools)
             except ProviderError as e:
                 return self._fallback(inp, steps, f"ProviderError: {e}")
             try:
-                if call.name == "remember":
-                    fact = str(call.arguments.get("fact") or "")
-                    added = self.memory.remember(fact)
-                    obs = {"tool": "remember", "result": "saved" if added else "already known or empty"}
-                    steps.append({"tool": "remember", "summary": fact[:80]})
-                elif call.name == "lookup_signs":
+                if call.name == "lookup_signs":
                     words = [str(w) for w in (call.arguments.get("words") or [])][:20]
                     found = {w: self._idx.get(normalize(w), "fingerspell") for w in words}
                     obs = {"tool": "lookup_signs", "result": found}
                     steps.append({"tool": "lookup_signs", "summary": ", ".join(f"{w}→{v}" for w, v in found.items())[:120]})
                 elif call.name == "reply":
                     reply = self._validate_reply(inp, call.arguments)
+                    facts = call.arguments.get("remember") or []
+                    for fact in (facts if isinstance(facts, list) else [])[:3]:
+                        if self.memory.remember(str(fact)):
+                            steps.append({"tool": "remember", "summary": str(fact)[:80]})
                     steps.append({"tool": "reply", "summary": reply.text[:80]})
                     reply.steps = steps
                     return reply
@@ -454,8 +452,13 @@ class ConversationAgent:
 
     def _system(self) -> str:
         labels = [s["label"] for s in self.vocab["signs"]]
-        vocabulary = ", ".join(labels) if len(labels) <= INLINE_VOCAB_LIMIT else f"{len(labels)} signs; use lookup_signs to check words."
-        return SYSTEM_PROMPT.format(reply_mode=REPLY_MODE_NOTE[self.reply_mode], vocabulary=vocabulary)
+        vocabulary = ", ".join(labels) if not self._large_vocab else f"{len(labels)} signs; use lookup_signs to check words."
+        return SYSTEM_PROMPT.format(reply_mode=REPLY_MODE_NOTE[self.reply_mode], vocabulary=vocabulary,
+                                    lookup_note=LOOKUP_NOTE if self._large_vocab else "")
+
+    @property
+    def _large_vocab(self) -> bool:
+        return len(self.vocab["signs"]) > INLINE_VOCAB_LIMIT
 
     def _user_message(self, inp: UserInput, observations: list[dict]) -> str:
         cur: dict[str, Any] = {"how": {"signs": "signed", "text": "typed", "choice": "answered your question",

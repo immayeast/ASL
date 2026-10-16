@@ -61,6 +61,7 @@ class InterpretationService:
         self.executor = ToolExecutor(self.registry, settings.tool_timeout_s)
         self.vocab = load_vocabulary(str(settings.vocabulary_path))
         self.provider = build_provider(settings)
+        self.conversation_provider = build_provider(settings, conversation=True)
         self._threads: dict[str, threading.Thread] = {}
         self._run_slots = threading.Semaphore(2)
         self._lock = threading.Lock()
@@ -279,7 +280,7 @@ class InterpretationService:
         tr = self.open_live()
         if tr is None:
             return None
-        agent = ConversationAgent(self.vocab, self.provider, max_steps=self.settings.conversation_max_steps)
+        agent = ConversationAgent(self.vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps)
         return ConversationSession(tr, agent, self.sign_library, self.learning)
 
     def close_live(self, tr: LiveTranslator | ConversationSession) -> None:

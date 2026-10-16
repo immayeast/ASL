@@ -353,8 +353,10 @@ class SignTransformerRecognizer(Recognizer):
         self._info = self._finetuned_info()
         self.signs = self._signs()
         self._labels = label_map(vocab, self.signs)
+        self.crops = settings.sign_crops
         # signs added by fine-tuning were chosen for conversation, so they count as core
-        other = min(1.0, max(0.0, settings.sign_other_weight))
+        other = settings.sign_other_weight if self._info is None else settings.sign_other_weight_trained
+        other = min(1.0, max(0.0, other))
         self._prior = np.array([1.0 if s in CORE_SIGNS or s not in SIGNS else other for s in self.signs], np.float32)
 
     def _finetuned_info(self) -> dict | None:
@@ -434,6 +436,15 @@ class SignTransformerRecognizer(Recognizer):
             return np.zeros((0, N_HOLISTIC, 2), np.float32)
         return np.stack([holistic_frame(ctx.track[i]) for i in idx])
 
+    def _probs(self, model, frames: np.ndarray) -> np.ndarray:
+        """Class probabilities for one sign. With ``sign_crops``, also scores the sign with a little cut from its start
+        and from its end and averages: a live segment often carries a bit of the previous movement or the hand
+        dropping afterwards, and averaging over trims makes the reading less sensitive to where the cut fell."""
+        window = body_window if self.body_input else to_window
+        n, cut = len(frames), max(1, round(len(frames) * 0.15))
+        spans = [(0, n)] + ([(cut, n), (0, n - cut), (cut, n - cut)] if self.crops and n >= 12 else [])
+        return np.mean([model(*window(frames[a:b])[:2]) for a, b in spans], axis=0)
+
     def recognize(self, ctx, segment, *, mirrored, sampling, attempt_id) -> RecognitionResult:
         from .features import InsufficientLandmarks
         from .recognizer import RecognizerUnavailable
@@ -445,9 +456,8 @@ class SignTransformerRecognizer(Recognizer):
         hand_frames = int((_detected(frames, LEFT_HAND) | _detected(frames, RIGHT_HAND)).sum()) if len(frames) else 0
         if hand_frames < self.min_hand_frames:
             raise InsufficientLandmarks(f"only {hand_frames} frames with a hand")
-        xy, mask, _ = body_window(frames) if self.body_input else to_window(frames)
         t0 = time.perf_counter()
-        probs = model(xy, mask) * self._prior
+        probs = self._probs(model, frames) * self._prior
         probs = probs / max(float(probs.sum()), 1e-9)
         ms = (time.perf_counter() - t0) * 1000
         # several dataset signs can map to one vocabulary label; keep the best of each
