@@ -63,6 +63,13 @@
 - Uploads (the Interpret page) do not compute lip points, which the model was trained with; it copes (lip points
   were dropped during its training augmentation) but is much less accurate there: 26% top-1 on the same clips.
 
+## Our own sign model
+
+- Trained on ASL Citizen, it scored 83% top-1 and 95% top-5 over 366 signs on 11 signers it never saw, against 59% /
+  77% for the published model on the same clips ([evaluation/results/asl-citizen-body-model.md](../evaluation/results/asl-citizen-body-model.md)).
+  Those are isolated, centred webcam clips; continuous signing in a live conversation has not been measured yet.
+- The live segmenter's settings were tuned for the published model and have not been re-tuned for this one.
+
 ## Conversation
 
 - The agent understands only what the recognizer can read: a small vocabulary of isolated signs, with pauses.
