@@ -82,14 +82,18 @@ def read_video(path: Path, fps: float = EXTRACT_FPS, width: int = EXTRACT_WIDTH,
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     frames, i, next_t = [], 0, 0.0
     while True:
-        ok, img = cap.read()
-        if not ok:
+        if not cap.grab():  # grab without converting frames that are skipped anyway
             break
         i += 1
-        if i < start or (end != -1 and i > end):
+        if i < start:
             continue
+        if end != -1 and i > end:
+            break
         t = (i - start) * 1000.0 / src_fps
         if t + 1e-6 >= next_t:
+            ok, img = cap.retrieve()
+            if not ok:
+                break
             if img.shape[1] > width:
                 img = cv2.resize(img, (width, round(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
             frames.append((t, img))

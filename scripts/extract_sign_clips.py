@@ -89,6 +89,8 @@ def main(argv=None) -> int:
     ap.add_argument("--signs", type=Path, help="text file with the signs to keep, one per line (default: built-in list)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--max-per-sign", type=int, default=0, help="cap clips per sign and split (0 = all)")
+    ap.add_argument("--max-test-per-sign", type=int, default=8,
+                    help="cap test clips per sign (default 8: plenty to measure accuracy, saves a third of the time)")
     ap.add_argument("--list-glosses", action="store_true", help="only report which signs the dataset has")
     args = ap.parse_args(argv)
 
@@ -103,7 +105,8 @@ def main(argv=None) -> int:
         sign = sign_for(gloss, targets)
         if sign is None:
             continue
-        if args.max_per_sign and per[(split, sign)] >= args.max_per_sign:
+        cap = args.max_test_per_sign if split == "test" and args.max_test_per_sign else args.max_per_sign
+        if cap and per[(split, sign)] >= cap:
             continue
         per[(split, sign)] += 1
         keep.append((split, video, sign, signer))
