@@ -56,10 +56,12 @@
 
 - It knows 250 signs, chosen for a children's vocabulary app (many animals, toys and household words), and is right
   about three times in four on new signers in its author's evaluation; on WLASL videos it was not trained on, 55%.
+  Through this app's own live path on 124 WLASL clips it scored 46% top-1 / 69% top-5 on whole clips and 43% top-1
+  when the online segmenter has to find the sign ([evaluation/results/wlasl-sign-model.md](../evaluation/results/wlasl-sign-model.md)).
   Fingerspelling, names and numbers are not recognized.
 - Its scores are not calibrated on this app's own data. The agent treats them as evidence, not truth.
 - Uploads (the Interpret page) do not compute lip points, which the model was trained with; it copes (lip points
-  were dropped during its training augmentation) but is less accurate there than live.
+  were dropped during its training augmentation) but is much less accurate there: 26% top-1 on the same clips.
 
 ## Conversation
 

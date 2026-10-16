@@ -90,6 +90,7 @@ def test_live_prefers_the_pretrained_model_and_keeps_low_confidence_signs_for_th
     rec = M.SignTransformerRecognizer(settings, vocab, model_factory=lambda: FakeModel("water", 0.4, "drink"))
     tr = LiveTranslator(settings, vocab, {"sign_transformer": rec})
     assert tr.method == "sign_transformer" and "HELLO" in tr.ready_message()["signs"]
+    assert tr.segmenter.cfg.pre_roll_ms == 600.0  # longer lead-in for the transformer (tuned on WLASL)
     conv = ConversationSession(tr, ConversationAgent(vocab), SignLibrary(settings.sign_refs_dir))
     msgs, inputs = [], []
     for t, fl in _stream(["WATER"], 3).frames:

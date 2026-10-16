@@ -197,6 +197,12 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
     return "unrecognized", f"best score {top:.2f} is too low"
 
 
+# The pretrained transformer was trained on whole clips that include the hand rising into place, and it
+# reads holds and repetitions as part of a sign: keep more lead-in and let a sign pause a little longer
+# before closing it. Tuned on real WLASL clips (evaluation/wlasl_eval.py): top-1 37% -> 43%, one segment per
+# single-sign clip 90% -> 94%.
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0)
+
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 
 
@@ -213,7 +219,6 @@ class LiveTranslator:
         self.vocab = vocab
         self.recognizers = recognizers
         self.composer = LLMComposer(provider) if provider else RuleComposer()
-        self.segmenter = StreamSegmenter(segmenter_config)
         self.session_id = uuid.uuid4().hex
         self._landmarker_factory = landmarker_factory or (lambda: StreamingLandmarker(
             settings.mediapipe_dir, use_face=settings.live_face_landmarks and self.method == "sign_transformer"))
@@ -226,6 +231,9 @@ class LiveTranslator:
         # infer them from context instead of losing them
         self.keep_low_confidence = False
         self.method = self._pick_method()
+        if segmenter_config is None and self.method == "sign_transformer":
+            segmenter_config = TRANSFORMER_SEGMENTER
+        self.segmenter = StreamSegmenter(segmenter_config)
         self.keep_images = self.method == "gesture_pretrained"
         self.stats = {"frames": 0, "frames_with_hands": 0, "signs": 0, "accepted": 0}
 
