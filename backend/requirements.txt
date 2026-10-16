@@ -12,3 +12,5 @@ scikit-learn==1.9.1
 joblib==1.6.0
 anthropic==1.14.0
 httpx==0.28.1
+ai-edge-litert==2.3.0     # runs the pretrained sign model (scripts/download_sign_model.py)
+kagglehub==1.0.2          # downloads it

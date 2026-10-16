@@ -66,10 +66,22 @@ cd frontend && npm run dev
 
 With Docker: `docker compose up --build`, then open http://localhost:8080. Data persists in the `asl-data` volume.
 
-### First run: no classifier yet
+### First run: install the pretrained sign model
 
-No pretrained ASL weights are included. Until you train one, real recognition is limited to the MediaPipe
-gesture recognizer (I LOVE YOU only). You have two options:
+`scripts/setup.sh` also installs a pretrained recognizer for **250 everyday ASL signs**: the temporal transformer
+from [asl-realtime](https://github.com/ceydaakin/asl-realtime) (MIT), trained on Google's Isolated Sign Language
+Recognition dataset (21 Deaf signers). Its author reports 74.7% top-1 and 92.3% top-5 on signers it never saw.
+It reads hand, arm and lip landmarks, is 1.5 MB, and takes a few milliseconds per sign on a CPU, so it runs on
+every sign of a live conversation. To install it by hand:
+
+```bash
+backend/.venv/bin/python scripts/download_sign_model.py              # via kagglehub
+backend/.venv/bin/python scripts/download_sign_model.py --file asl_int8.tflite   # a file from the Kaggle model page
+```
+
+When it is installed, live translation and conversation use it first; the classifier you train yourself is the
+fallback. Without either, real recognition is limited to the MediaPipe gesture recognizer (I LOVE YOU only).
+Other options:
 
 - **Demo mode** to present the agent: set `ASL_DEMO_MODE=true` in `.env`. The Interpret page then offers scripted
   scenarios (clear sign, ambiguous, left-handed, unsupported sign, no hands). Only the recognizer's candidate list
@@ -105,7 +117,7 @@ written to `backend/data/models/sign_classifier.joblib` and picked up without a 
 
 The **Talk** page (the start page) is a video call with the agent. You sign, pause, and ASL Bridge answers: as a
 caption and spoken aloud (**Words**), or played back as signs in its own video tile (**ASL**). It uses the same
-camera stream, segmentation and recognizer as live translation (`WS /api/conversation`), but each utterance goes to a
+camera stream, segmentation and recognizer (the pretrained 250-sign model when installed) as live translation (`WS /api/conversation`), but each utterance goes to a
 conversation agent instead of the sentence composer.
 
 - **It keeps the conversation.** Each turn sees the recent exchange and facts it chose to remember about you (for
@@ -114,6 +126,8 @@ conversation agent instead of the sentence composer.
   `remember` a fact, `lookup_signs` to check which words it can sign, then either `reply` or `ask_to_repeat`.
   Every call is validated (it cannot change a sign the recognizer accepted, and can only pick or offer the
   recognizer's own candidates); a rejected call is fed back so it can correct itself. The chat panel shows what it did.
+- **It infers unclear signs from context.** For each sign it gets the recognizer's top five guesses with
+  probabilities, including low-confidence ones, and picks the one that makes sense in the conversation.
 - **It asks when unsure.** If nothing in an utterance was recognized it asks you to sign again without calling the
   LLM. If a sign was uncertain it can ask "water or eat?" and you answer by tapping. After two questions in a row
   it stops asking and suggests typing.

@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # Live translation (WebSocket /api/live)
     live_max_sessions: int = 2  # concurrent live streams; each runs MediaPipe on every frame
     live_max_frame_bytes: int = 1_500_000
+    live_face_landmarks: bool = True  # lip points for the pretrained sign model; only computed on frames with a hand
 
     # Conversation mode (WebSocket /api/conversation)
     conversation_max_steps: int = 4  # LLM tool calls per turn (remember / lookup_signs, then reply or ask_to_repeat)
@@ -79,6 +80,11 @@ class Settings(BaseSettings):
     def sign_refs_dir(self) -> Path:
         """Reference landmark recordings the agent's ASL replies are animated from (scripts/export_sign_refs.py)."""
         return self.data_dir / "sign_refs"
+
+    @property
+    def sign_model_dir(self) -> Path:
+        """The pretrained 250-sign model (scripts/download_sign_model.py)."""
+        return self.assets_dir / "sign_model"
 
     @property
     def mediapipe_dir(self) -> Path:

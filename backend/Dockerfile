@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app ./app
 COPY scripts /app/scripts
 COPY evaluation /app/evaluation
-RUN python /app/scripts/download_models.py
+RUN python /app/scripts/download_models.py && (python /app/scripts/download_sign_model.py || echo "sign model not installed")
 ENV ASL_DATA_DIR=/data
 VOLUME /data
 EXPOSE 8000

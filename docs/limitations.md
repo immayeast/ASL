@@ -52,6 +52,15 @@
 - Frames go to the ASL Bridge server (not a third party). On a slow CPU fewer frames per second are processed, which
   lowers accuracy for fast signs.
 
+## Pretrained sign model
+
+- It knows 250 signs, chosen for a children's vocabulary app (many animals, toys and household words), and is right
+  about three times in four on new signers in its author's evaluation; on WLASL videos it was not trained on, 55%.
+  Fingerspelling, names and numbers are not recognized.
+- Its scores are not calibrated on this app's own data. The agent treats them as evidence, not truth.
+- Uploads (the Interpret page) do not compute lip points, which the model was trained with; it copes (lip points
+  were dropped during its training augmentation) but is less accurate there than live.
+
 ## Conversation
 
 - The agent understands only what the recognizer can read: a small vocabulary of isolated signs, with pauses.

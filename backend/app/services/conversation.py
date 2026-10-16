@@ -25,6 +25,7 @@ class ConversationSession:
         self._lock = threading.Lock()  # one agent turn at a time: turns share the conversation memory
         self._unrecognized: dict[int, int] = defaultdict(int)
         self._typed_id = 0
+        translator.keep_low_confidence = True
 
     @property
     def session_id(self) -> str:

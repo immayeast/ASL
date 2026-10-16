@@ -135,6 +135,19 @@ own memory. It shares the live-stream limit.
    signs (animated from `<data_dir>/sign_refs/<LABEL>.json` when present, from `scripts/export_sign_refs.py`),
    everything else is fingerspelled.
 
+## Pretrained sign model
+
+`sign_transformer` (`backend/app/vision/sign_model.py`) runs the asl-realtime transformer (TFLite, via
+`ai-edge-litert`) on each live sign. Its input is the sign's frames in MediaPipe Holistic layout: 40 lip points
+(from the face landmarker, run only on frames with a hand), the 21 points of the dominant hand and 5 points of
+that arm (elbow, wrist and three hand points from the pose). Hands are assigned to the signer's left or right by
+the nearest pose wrist, as Holistic does. Frames without the dominant hand are dropped, right-dominant signing is
+mirrored, and the clip is fitted into 64 frames; this matches asl-realtime's own live preprocessing exactly
+(checked against its `live.to_window`). The output is 250 probabilities; dataset signs are mapped to vocabulary
+labels where they exist, and the rest keep their own name. Scores are not recalibrated, so live captions use the
+stricter uncalibrated bar (0.80). In conversation mode every sign with candidates, including low-confidence
+ones, goes to the agent with its top five guesses.
+
 ## Memory
 
 - Session memory: each session's state, attempts and full trace in SQLite.
