@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     live_max_sessions: int = 2  # concurrent live streams; each runs MediaPipe on every frame
     live_max_frame_bytes: int = 1_500_000
     live_face_landmarks: bool = True  # lip points for the pretrained sign model; only computed on frames with a hand
+    # The pretrained model's 250 signs come from a children's vocabulary app. Signs outside its everyday
+    # conversation core (sign_model.CORE_SIGNS) get this prior weight; 1.0 treats all 250 alike.
+    sign_other_weight: float = 0.1
 
     # Conversation mode (WebSocket /api/conversation)
     conversation_max_steps: int = 4  # LLM tool calls per turn (remember / lookup_signs, then reply or ask_to_repeat)

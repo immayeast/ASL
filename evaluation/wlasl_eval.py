@@ -50,7 +50,7 @@ def clips(cache: Path) -> list[dict]:
     index = cache / "WLASL_v0.3.json"
     if not index.exists():
         urllib.request.urlretrieve(WLASL_JSON, index)
-    signs = {norm(s): s for s in M.SIGNS}
+    signs = {norm(s): s for s in M.SIGNS}  # WLASL is matched against the published model's signs
     out = []
     for g in json.loads(index.read_text()):
         sign = signs.get(norm(g["gloss"]))
@@ -143,11 +143,11 @@ def main(argv=None) -> int:
             if not (M._detected(hol, M.LEFT_HAND) | M._detected(hol, M.RIGHT_HAND)).any():
                 row[name] = None
                 continue
-            xy, mask, _ = M.to_window(hol)
+            xy, mask, _ = (M.body_window if rec.body_input else M.to_window)(hol)
             t0 = time.perf_counter()
             probs = model(xy, mask)
             timings["model_ms"].append((time.perf_counter() - t0) * 1000)
-            order = [M.SIGNS[i] for i in np.argsort(probs)[::-1][:5]]
+            order = [rec.signs[i] for i in np.argsort(probs)[::-1][:5]]
             row[name] = {"rank": rank(order, c["sign"]), "top": order[0], "p": round(float(probs.max()), 3)}
         # live: the online segmenter cuts the stream; score the segment that ranks the true sign best
         tr = LiveTranslator(settings, vocab, {"sign_transformer": rec})
@@ -160,7 +160,7 @@ def main(argv=None) -> int:
         best = None
         for m in sign_msgs:
             labels = [cand["label"] for cand in m.get("candidates", [])]
-            r = rank(labels, M.label_map(vocab)[M.SIGNS.index(c["sign"])][0])
+            r = rank(labels, M.label_map(vocab, (c["sign"],))[0][0])
             if r and (best is None or r < best):
                 best = r
         row["live"] = {"segments": len(sign_msgs), "rank": best,

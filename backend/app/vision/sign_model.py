@@ -16,6 +16,9 @@ Holistic numbering; right-dominant clips are mirrored so every clip looks left-d
 :func:`holistic_frame` and :func:`to_window` reproduce that preprocessing (adapted from
 asl-realtime's ``landmarks.py`` and ``live.py``) from this app's hand, pose and face
 landmarks.
+
+A model trained with ``scripts/train_sign_model.py`` (more signers, extra conversation signs, optionally body and
+face input) is used instead when ``asl_finetuned.onnx`` and its ``.json`` sign list are installed next to it.
 """
 from __future__ import annotations
 
@@ -37,6 +40,9 @@ log = logging.getLogger(__name__)
 
 MODEL_FILE = "asl.tflite"
 SIGNS_FILE = "signs.json"
+# Written by scripts/train_sign_model.py; used instead of the published model when present.
+FINETUNED_FILE = "asl_finetuned.onnx"
+FINETUNED_INFO = "asl_finetuned.json"  # {"signs": [...], "version": ..., "report": {...}}
 
 # ---------------------------------------------------------------- landmark layout (MediaPipe Holistic numbering)
 N_HOLISTIC = 543  # 468 face, 21 left hand, 33 pose, 21 right hand
@@ -88,6 +94,19 @@ ENGLISH = {
     "weus": "we/us", "potty": "potty (bathroom)",
 }
 # dataset sign -> vocabulary label, where the names differ
+# Everyday conversation signs among the 250 (the rest are mostly animals, toys and household objects). In
+# conversation these are far more likely, so the others are down-weighted (Settings.sign_other_weight). On WLASL
+# clips a weight of 0.1 raised top-1 on these signs from 38% to 44% and lowered it on the others from 59% to 50%
+# (evaluation/wlasl_eval.py).
+CORE_SIGNS = frozenset("""
+hello bye please thankyou yes no not fine happy sad mad sick hungry thirsty sleepy better bad like hate have haveto
+go stay wait finish now later tomorrow yesterday time morning night home store outside food drink water milk snack pizza
+where who why that there same think see look listen hear talk say read make give find callonphone person man boy girl
+child mom dad brother grandma grandpa aunt uncle minemy weus hesheit yourself can will if because before after first all
+any every another many open close hot fast loud quiet clean dirty wet dry up down on into sleep nap wake dance ride cry
+smile room bath shower potty table chair car TV book story gift dog cat cut pretty cute old high empty
+""".split())
+
 TO_VOCAB = {"minemy": "MY", "callonphone": "CALL", "potty": "BATHROOM", "thankyou": "THANK_YOU", "food": "EAT"}
 
 
@@ -174,6 +193,102 @@ def to_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
     return xy, (np.arange(INPUT_SIZE) < len(clip)).astype(np.float32), not left_dominant
 
 
+# ---------------------------------------------------------------- body-relative input (models trained by this app)
+# A model trained with scripts/train_sign_model.py (--arch body) sees more than the published one: both hands,
+# the upper body, and the face points that carry expression (eyebrows, eyes, mouth). Everything is measured from
+# the shoulders in shoulder widths, so where a hand is relative to the head and chest counts, and each hand's shape
+# is also given relative to its own wrist. Training and the live app both build windows with body_window().
+BODY_INPUT = "body-v1"
+_BROW_R = [46, 53, 52, 65, 55, 70, 63, 105, 66, 107]  # MediaPipe face mesh, signer's right; the next list mirrors it
+_BROW_L = [276, 283, 282, 295, 285, 300, 293, 334, 296, 336]
+_EYE_R = [33, 7, 163, 144, 145, 153, 154, 155, 133, 246, 161, 160, 159, 158, 157, 173]
+_EYE_L = [263, 249, 390, 373, 374, 380, 381, 382, 362, 466, 388, 387, 386, 385, 384, 398]
+_FACE_MID = [1, 4, 10, 152]  # nose tip, nose, forehead, chin
+_CHEEKS = [234, 454]
+_POSE_MID = [0]
+_POSE_PAIRS = [(2, 5), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)]  # eyes, ears, mouth, shoulders, elbows, wrists
+BODY_POINTS = np.concatenate([
+    LIPS, _BROW_R, _BROW_L, _EYE_R, _EYE_L, _FACE_MID, _CHEEKS,
+    POSE0 + np.array(_POSE_MID + [a for a, _ in _POSE_PAIRS] + [b for _, b in _POSE_PAIRS]),
+    LEFT_HAND, RIGHT_HAND,
+]).astype(int)
+N_BODY = BODY_POINTS.size  # 153
+BODY_FEATURES = N_BODY * 2 + 42 * 2 + 3  # positions, both hand shapes, which parts were seen
+
+
+def _mirror_perm() -> np.ndarray:
+    """Index permutation of BODY_POINTS that swaps every left/right pair (lips are kept in place)."""
+    pos = {int(p): i for i, p in enumerate(BODY_POINTS)}
+    perm = np.arange(N_BODY)
+    pairs = list(zip(_BROW_R, _BROW_L)) + list(zip(_EYE_R, _EYE_L)) + [tuple(_CHEEKS)]
+    pairs += [(POSE0 + a, POSE0 + b) for a, b in _POSE_PAIRS] + list(zip(LEFT_HAND, RIGHT_HAND))
+    for a, b in pairs:
+        perm[pos[int(a)]], perm[pos[int(b)]] = pos[int(b)], pos[int(a)]
+    return perm
+
+
+_MIRROR = _mirror_perm()
+_B_LEFT_HAND = np.isin(BODY_POINTS, LEFT_HAND).nonzero()[0]
+_B_RIGHT_HAND = np.isin(BODY_POINTS, RIGHT_HAND).nonzero()[0]
+_B_FACE = (BODY_POINTS < POSE0 - 21).nonzero()[0]
+
+
+def _body_reference(frames: np.ndarray) -> tuple[np.ndarray, float]:
+    """Shoulder midpoint and shoulder width over the clip (median: the torso barely moves while signing)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ls, rs = np.nanmedian(frames[:, POSE0 + 11], axis=0), np.nanmedian(frames[:, POSE0 + 12], axis=0)
+        width = float(np.linalg.norm(ls - rs))
+        if np.isfinite(width) and width > 1e-3:
+            return (ls + rs) / 2, width
+        # no shoulders: estimate them from the face (shoulders are about two face widths wide, a face height below)
+        a, b = np.nanmedian(frames[:, _CHEEKS[0]], axis=0), np.nanmedian(frames[:, _CHEEKS[1]], axis=0)
+        face = float(np.linalg.norm(a - b))
+        if np.isfinite(face) and face > 1e-3:
+            return (a + b) / 2 + np.array([0.0, 1.2 * face], np.float32), 2.0 * face
+        pts = frames.reshape(-1, 2)
+        center = np.nanmean(pts, axis=0)
+        spread = float(np.nanstd(pts)) if np.isfinite(pts).any() else 1.0
+        return np.nan_to_num(center, nan=0.5), (spread * 2 if spread > 1e-3 else 1.0)
+
+
+def _hand_shape(hand: np.ndarray) -> np.ndarray:
+    """(n, 21, 2) -> the same relative to the wrist, in units of wrist-to-middle-knuckle length."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        size = np.linalg.norm(hand[:, 9] - hand[:, 0], axis=-1)[:, None, None]
+        return (hand - hand[:, :1]) / np.where(size > 1e-6, size, np.nan)
+
+
+def body_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
+    """(T, 543, 2) Holistic frames -> (64, BODY_FEATURES) window, mask (64,), and whether it was mirrored.
+
+    Keeps frames where either hand is visible. Right-dominant signing is mirrored (and left/right points swapped)
+    so the dominant hand is always the same input, as in the published model."""
+    left, right = _detected(frames, LEFT_HAND), _detected(frames, RIGHT_HAND)
+    x = np.zeros((INPUT_SIZE, BODY_FEATURES), np.float32)
+    keep = left | right
+    if not keep.any():
+        return x, np.zeros(INPUT_SIZE, np.float32), False
+    mirrored = bool(right.sum() > left.sum())
+    center, width = _body_reference(frames)
+    pts = (frames[keep][:, BODY_POINTS] - center) / width
+    if mirrored:
+        pts = pts[:, _MIRROR]
+        pts[..., 0] = -pts[..., 0]
+    dom, other = pts[:, _B_LEFT_HAND], pts[:, _B_RIGHT_HAND]
+    seen = np.stack([np.isfinite(dom).all(axis=(1, 2)), np.isfinite(other).all(axis=(1, 2)),
+                     np.isfinite(pts[:, _B_FACE]).any(axis=(1, 2))], axis=1).astype(np.float32)
+    feats = np.concatenate([pts.reshape(len(pts), -1), _hand_shape(dom).reshape(len(pts), -1),
+                            _hand_shape(other).reshape(len(pts), -1), seen], axis=1)
+    if len(feats) > INPUT_SIZE:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            feats = np.stack([np.nanmean(c, axis=0) for c in np.array_split(feats, INPUT_SIZE)])
+    x[: len(feats)] = np.nan_to_num(np.clip(feats, -10, 10), nan=0.0)
+    return x, (np.arange(INPUT_SIZE) < len(feats)).astype(np.float32), mirrored
+
+
 # ---------------------------------------------------------------- recognizer
 class _TFLiteModel:
     def __init__(self, path: Path):
@@ -197,7 +312,27 @@ class _TFLiteModel:
             return np.asarray(self.interp.get_tensor(self.out_index))[0].copy()
 
 
-_MODELS: dict[tuple[str, float], _TFLiteModel] = {}
+class _ONNXModel:
+    """A fine-tuned model exported to ONNX (same inputs and output as the TFLite file)."""
+
+    def __init__(self, path: Path):
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        self.session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+        names = {len(i.shape): i.name for i in self.session.get_inputs()}
+        if len(names) != 2 or 2 not in names or not ({3, 4} & set(names)):
+            raise ValueError(f"{path.name} does not look like a sign transformer (inputs {self.session.get_inputs()})")
+        self.mask_name = names[2]
+        self.xy_name = names[4] if 4 in names else names[3]
+        self.n_classes = int(self.session.get_outputs()[0].shape[-1])
+
+    def __call__(self, xy: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        return self.session.run(None, {self.xy_name: xy[None].astype(np.float32), self.mask_name: mask[None].astype(np.float32)})[0][0]
+
+
+_MODELS: dict[tuple[str, float], _TFLiteModel | _ONNXModel] = {}
 _MODELS_LOCK = threading.Lock()
 
 
@@ -212,13 +347,45 @@ class SignTransformerRecognizer(Recognizer):
         self.settings = settings
         self.vocab = vocab
         self._factory = model_factory
-        self._labels = label_map(vocab, self._signs())
+        self._info = self._finetuned_info()
+        self.signs = self._signs()
+        self._labels = label_map(vocab, self.signs)
+        # signs added by fine-tuning were chosen for conversation, so they count as core
+        other = min(1.0, max(0.0, settings.sign_other_weight))
+        self._prior = np.array([1.0 if s in CORE_SIGNS or s not in SIGNS else other for s in self.signs], np.float32)
+
+    def _finetuned_info(self) -> dict | None:
+        d = self.settings.sign_model_dir
+        if self._factory is not None or not (d / FINETUNED_FILE).exists():
+            return None
+        try:
+            info = json.loads((d / FINETUNED_INFO).read_text())
+            if isinstance(info.get("signs"), list) and all(isinstance(x, str) for x in info["signs"]):
+                return info
+        except (OSError, ValueError):
+            pass
+        log.warning("%s has no valid %s; using the published model", FINETUNED_FILE, FINETUNED_INFO)
+        return None
+
+    @property
+    def body_input(self) -> bool:
+        return bool(self._info and self._info.get("input") == BODY_INPUT)
+
+    @property
+    def finetuned(self) -> bool:
+        return self._info is not None
+
+    @property
+    def version(self) -> str:
+        return str(self._info.get("version") or "finetuned") if self._info else "asl-realtime-transformer-250"
 
     @property
     def path(self) -> Path:
-        return self.settings.sign_model_dir / MODEL_FILE
+        return self.settings.sign_model_dir / (FINETUNED_FILE if self.finetuned else MODEL_FILE)
 
     def _signs(self) -> tuple[str, ...]:
+        if self._info:
+            return tuple(self._info["signs"])
         p = self.settings.sign_model_dir / SIGNS_FILE
         try:
             signs = tuple(json.loads(p.read_text())) if p.exists() else SIGNS
@@ -234,8 +401,11 @@ class SignTransformerRecognizer(Recognizer):
         key = (str(self.path), self.path.stat().st_mtime)
         with _MODELS_LOCK:
             if key not in _MODELS:
-                _MODELS[key] = _TFLiteModel(self.path)
-            return _MODELS[key]
+                _MODELS[key] = _ONNXModel(self.path) if self.finetuned else _TFLiteModel(self.path)
+            m = _MODELS[key]
+        if m.n_classes != len(self.signs):
+            raise ValueError(f"{self.path.name} has {m.n_classes} classes but {len(self.signs)} sign names")
+        return m
 
     def status(self) -> dict:
         if self._factory is None and not self.path.exists():
@@ -245,7 +415,7 @@ class SignTransformerRecognizer(Recognizer):
             self.model()
         except Exception as e:  # noqa: BLE001 - a broken file or missing runtime must not take the app down
             return {"available": False, "model_version": None, "reason": f"Pretrained sign model could not be loaded: {e}"}
-        return {"available": True, "reason": "ok", "model_version": "asl-realtime-transformer-250",
+        return {"available": True, "reason": "ok", "model_version": self.version,
                 "supported_signs": [lab for lab, _ in self._labels], "calibrated": False}
 
     def supports(self, kind: str) -> bool:
@@ -268,9 +438,10 @@ class SignTransformerRecognizer(Recognizer):
         hand_frames = int((_detected(frames, LEFT_HAND) | _detected(frames, RIGHT_HAND)).sum()) if len(frames) else 0
         if hand_frames < self.min_hand_frames:
             raise InsufficientLandmarks(f"only {hand_frames} frames with a hand")
-        xy, mask, _ = to_window(frames)
+        xy, mask, _ = body_window(frames) if self.body_input else to_window(frames)
         t0 = time.perf_counter()
-        probs = model(xy, mask)
+        probs = model(xy, mask) * self._prior
+        probs = probs / max(float(probs.sum()), 1e-9)
         ms = (time.perf_counter() - t0) * 1000
         # several dataset signs can map to one vocabulary label; keep the best of each
         best: dict[str, Candidate] = {}
@@ -281,6 +452,6 @@ class SignTransformerRecognizer(Recognizer):
         cands = sorted(best.values(), key=lambda c: -c.score)[:5]
         log.debug("sign_transformer %s in %.1f ms", cands[0].label if cands else None, ms)
         return RecognitionResult(
-            attempt_id=attempt_id, method=self.name, candidate_signs=cands, model_version="asl-realtime-transformer-250",
+            attempt_id=attempt_id, method=self.name, candidate_signs=cands, model_version=self.version,
             calibrated=False, novelty=None, segment=[segment.start, segment.end], mirrored=mirrored, sampling=sampling,
         )

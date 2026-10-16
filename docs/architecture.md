@@ -148,6 +148,25 @@ labels where they exist, and the rest keep their own name. Scores are not recali
 stricter uncalibrated bar (0.80). In conversation mode every sign with candidates, including low-confidence
 ones, goes to the agent with its top five guesses.
 
+
+**Training our own model.** `scripts/extract_sign_clips.py` stores, per video, the Holistic points either model
+can read (hands, arms, upper body, lips, eyebrows, eyes), from the app's own landmarkers on 480-pixel frames.
+`scripts/train_sign_model.py` then trains one of two models and exports ONNX, which the recognizer runs with
+onnxruntime in place of the published TFLite file when `asl_finetuned.onnx` and its `.json` (sign list, input
+layout, test report) are installed:
+
+- `body` (default): `body_window()` in `vision/sign_model.py`, shared by training and the live app, measures every
+  point from the clip's median shoulder midpoint in shoulder widths (falling back to the face), mirrors
+  right-dominant signing with left/right points swapped, and adds each hand relative to its wrist and per-frame
+  flags for what was seen (393 features per frame). A fresh transformer learns from the clips, with a distillation
+  loss towards the published model on the signs both know.
+- `published`: `scripts/sign_training/net.py` rebuilds the published transformer in PyTorch from the TFLite file
+  (its export folds each block's LayerNorm into the next linear layer, which an identity-affine LayerNorm plus the
+  folded weights reproduces: max probability difference 4e-6), widens the head with new signs and keeps training
+  it, distilling from the original on its 250 classes.
+
+Both use speed, crop, frame-drop, rotation/scale/aspect, hand-jitter and face-drop augmentation, and every added
+sign counts as core in the recognizer's prior.
 ## Memory
 
 - Session memory: each session's state, attempts and full trace in SQLite.

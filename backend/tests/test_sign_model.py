@@ -76,6 +76,21 @@ def test_recognizer_returns_vocabulary_candidates(settings, vocab):
     assert not res.calibrated and fake.calls[0][1].sum() == 20
 
 
+def test_everyday_signs_outweigh_kids_vocabulary(settings, vocab):
+    assert set(M.CORE_SIGNS) <= set(M.SIGNS)
+    track = {i: FrameLandmarks(i, i * 33.3, [hand(0.3, 0.6)], pose()) for i in range(20)}
+    ctx = MediaContext(kind="video", fps=30, n_frames=20, width=0, height=0, detector=None, track=track)
+
+    def top(s):
+        rec = M.SignTransformerRecognizer(s, vocab, model_factory=lambda: FakeModel("giraffe", 0.4, "drink"))
+        res = rec.recognize(ctx, Segment(0, 19, 0, 1), mirrored=False, sampling="uniform", attempt_id="a")
+        return res.candidate_signs[0], sum(c.score for c in res.candidate_signs)
+
+    (cand, total) = top(settings)
+    assert cand.label == "DRINK" and total <= 1.0 + 1e-6  # 0.05 vs 0.4 x 0.1, renormalized
+    assert top(settings.model_copy(update={"sign_other_weight": 1.0}))[0].english == "giraffe"
+
+
 def test_recognizer_without_model_file_is_unavailable(settings, vocab, tmp_path):
     rec = M.SignTransformerRecognizer(settings.model_copy(update={"assets_dir": tmp_path}), vocab)
     assert not rec.status()["available"] and "download_sign_model" in rec.status()["reason"]
@@ -118,3 +133,75 @@ def test_signs_json_with_wrong_length_is_ignored(settings, vocab, tmp_path):
     settings.sign_model_dir.mkdir(parents=True)
     (settings.sign_model_dir / "signs.json").write_text(json.dumps(["a", "b"]))
     assert len(M.SignTransformerRecognizer(settings, vocab)._labels) == 250
+
+
+def _tiny_onnx(path, n_classes, x_shape=(1, 64, 66, 2)):
+    """A stand-in fine-tuned model with the real inputs and output: fixed probabilities, peaked on the last class."""
+    onnx = pytest.importorskip("onnx")
+    from onnx import TensorProto, helper
+
+    bias = np.zeros((1, n_classes), np.float32)
+    bias[0, -1] = 5.0
+    g = helper.make_graph(
+        [helper.make_node("ReduceSum", ["mask"], ["s"], keepdims=1), helper.make_node("Mul", ["s", "zero"], ["z"]),
+         helper.make_node("Add", ["z", "bias"], ["logits"]), helper.make_node("Softmax", ["logits"], ["probs"], axis=-1)],
+        "tiny", [helper.make_tensor_value_info("xy", TensorProto.FLOAT, list(x_shape)),
+                 helper.make_tensor_value_info("mask", TensorProto.FLOAT, [1, 64])],
+        [helper.make_tensor_value_info("probs", TensorProto.FLOAT, [1, n_classes])],
+        [helper.make_tensor("zero", TensorProto.FLOAT, [1], [0.0]),
+         helper.make_tensor("bias", TensorProto.FLOAT, [1, n_classes], bias.ravel().tolist())])
+    model = helper.make_model(g, opset_imports=[helper.make_opsetid("", 17)])
+    model.ir_version = 9
+    onnx.save(model, str(path))
+
+
+def test_finetuned_model_with_new_signs_is_used_when_installed(settings, vocab, tmp_path):
+    pytest.importorskip("onnxruntime")
+    settings = settings.model_copy(update={"assets_dir": tmp_path})
+    d = settings.sign_model_dir
+    d.mkdir(parents=True)
+    signs = list(M.SIGNS) + ["want"]
+    _tiny_onnx(d / M.FINETUNED_FILE, len(signs))
+    (d / M.FINETUNED_INFO).write_text(json.dumps({"signs": signs, "version": "asl-finetuned-251-test"}))
+    rec = M.SignTransformerRecognizer(settings, vocab)
+    assert rec.finetuned and rec.status()["available"] and rec.status()["model_version"] == "asl-finetuned-251-test"
+    track = {i: FrameLandmarks(i, i * 33.3, [hand(0.3, 0.6)], pose()) for i in range(20)}
+    ctx = MediaContext(kind="video", fps=30, n_frames=20, width=0, height=0, detector=None, track=track)
+    res = rec.recognize(ctx, Segment(0, 19, 0, 1), mirrored=False, sampling="uniform", attempt_id="a")
+    assert res.candidate_signs[0].label == "WANT" and res.model_version == "asl-finetuned-251-test"
+    # a sign list that does not match the model's outputs makes it unavailable instead of mislabelling signs
+    (d / M.FINETUNED_INFO).write_text(json.dumps({"signs": signs[:-1], "version": "bad"}))
+    assert not M.SignTransformerRecognizer(settings, vocab).status()["available"]
+
+
+def test_body_window_is_relative_to_the_shoulders_and_mirrors_right_handed_signing():
+    def frames(hand_x, slot):
+        f = np.full((12, M.N_HOLISTIC, 2), np.nan, np.float32)
+        f[:, M.POSE0 + 11], f[:, M.POSE0 + 12] = (0.6, 0.6), (0.4, 0.6)  # signer's left / right shoulder
+        f[:, slot] = np.stack([np.full(21, hand_x), np.linspace(0.3, 0.5, 21)], axis=1)
+        return f
+
+    x, mask, mirrored = M.body_window(frames(0.7, M.LEFT_HAND))
+    assert x.shape == (64, M.BODY_FEATURES) and mask.sum() == 12 and not mirrored
+    hand = int(np.flatnonzero(M.BODY_POINTS == M.LEFT_HAND0)[0])
+    assert np.isclose(x[0, 2 * hand], 1.0)  # 0.2 right of the shoulder midpoint = one shoulder width (0.2)
+    # the same sign with the other hand, at the mirrored spot, gives the same input
+    x2, _, mirrored2 = M.body_window(frames(0.3, M.RIGHT_HAND))
+    assert mirrored2 and np.allclose(x, x2, atol=1e-5)
+    assert not M.body_window(np.full((5, M.N_HOLISTIC, 2), np.nan, np.float32))[1].any()
+
+
+def test_model_trained_on_body_input_reads_body_windows(settings, vocab, tmp_path):
+    pytest.importorskip("onnxruntime")
+    settings = settings.model_copy(update={"assets_dir": tmp_path})
+    d = settings.sign_model_dir
+    d.mkdir(parents=True)
+    signs = ["hello", "want", "name"]
+    _tiny_onnx(d / M.FINETUNED_FILE, len(signs), (1, 64, M.BODY_FEATURES))
+    (d / M.FINETUNED_INFO).write_text(json.dumps({"signs": signs, "version": "asl-body-3", "input": M.BODY_INPUT}))
+    rec = M.SignTransformerRecognizer(settings, vocab)
+    assert rec.body_input and rec.status()["available"]
+    track = {i: FrameLandmarks(i, i * 33.3, [hand(0.3, 0.6)], pose()) for i in range(20)}
+    ctx = MediaContext(kind="video", fps=30, n_frames=20, width=0, height=0, detector=None, track=track)
+    res = rec.recognize(ctx, Segment(0, 19, 0, 1), mirrored=False, sampling="uniform", attempt_id="a")
+    assert res.candidate_signs[0].label == "NAME" and len(res.candidate_signs) == 3

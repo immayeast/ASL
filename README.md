@@ -89,6 +89,29 @@ Other options:
   everywhere and are excluded from statistics.
 - **Train a classifier** (below).
 
+## Train our own sign model (ASL Citizen)
+
+The published model knows 250 signs from a children's vocabulary app, misses everyday ones like WANT, YOU, NAME
+and HELP, and only sees the lips, the dominant hand and its arm. These scripts train a model of our own on
+[ASL Citizen](https://www.microsoft.com/en-us/download/details.aspx?id=105253) (2,700 signs recorded on home
+webcams by 52 signers). By default (`--arch body`) it reads both hands, the shoulders and head, and the face
+points that carry expression (eyebrows, eyes, mouth), all measured from the shoulders, plus each hand's shape.
+It trains from scratch; the published model is only its teacher on the signs both know. `--arch published`
+instead keeps training the published model and adds signs to it. Run them on your own machine (the dataset is 43 GB):
+
+```bash
+backend/.venv/bin/pip install -r scripts/requirements-sign-training.txt
+backend/.venv/bin/python scripts/extract_sign_clips.py --asl-citizen ~/datasets/ASL_Citizen --list-glosses   # which signs match
+backend/.venv/bin/python scripts/extract_sign_clips.py --asl-citizen ~/datasets/ASL_Citizen     # landmarks, resumable
+backend/.venv/bin/python scripts/train_sign_model.py                                             # train, test, install
+```
+
+Extraction runs the app's own MediaPipe path on 480-pixel frames at 15 per second, on all cores but one, and can
+be stopped and rerun. Training prints accuracy on the test split's signers (people it never trained on) next to
+the published model's on the same clips, then installs `backend/assets/sign_model/asl_finetuned.onnx`; restart the
+backend to use it, and delete that file (and its `.json`) to go back. Your own clips work too: `--csv clips.csv`
+with columns `path,label,signer,split`. The sign list is in `scripts/sign_training/clips.py`, or pass `--signs file.txt`.
+
 ## Train the recognizer
 
 On the **Teach** page, record at least 4 clips for each of at least 2 signs (more signs, more clips and several
