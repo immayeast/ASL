@@ -35,7 +35,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ..llm.providers import LLMProvider, ProviderError
+from ..llm.providers import LLMProvider, NoToolCall, ProviderError
 from .composer import UtteranceSign, _sentence
 from .signing import FS_PREFIX, gloss_from_text, normalize, word_index
 
@@ -46,7 +46,7 @@ MAX_TURNS_IN_CONTEXT = 12
 MAX_REPEAT_ASKS = 2  # missed utterances in a row; after that the hint suggests typing instead
 MAX_ALTERNATIVES = 3  # tap-to-fix options shown under each word
 MAX_UTTERANCES_KEPT = 30  # recent utterances the signer can still correct
-INLINE_VOCAB_LIMIT = 120  # vocabularies up to this size are listed in the prompt; larger ones rely on lookup_signs
+INLINE_VOCAB_LIMIT = 600  # vocabularies up to this size are listed in the prompt (a few thousand tokens); larger ones rely on lookup_signs
 
 
 # ---------------------------------------------------------------- data
@@ -418,6 +418,10 @@ class ConversationAgent:
             tools = [TOOLS["reply"]] if last or not self._large_vocab else [TOOLS["reply"], TOOLS["lookup_signs"]]
             try:
                 call = self.provider.choose_tool(system, self._user_message(inp, observations), tools)
+            except NoToolCall as e:  # it wrote its answer as text: ask again for the reply call
+                observations.append({"error": "You answered in text. Answer by calling the reply tool.", "your_text": e.text[:300]})
+                steps.append({"tool": "reply", "summary": "answered in text, asked again", "error": True})
+                continue
             except ProviderError as e:
                 return self._fallback(inp, steps, f"ProviderError: {e}")
             try:

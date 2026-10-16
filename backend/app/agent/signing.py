@@ -40,6 +40,20 @@ def word_index(vocab: dict) -> dict[str, str]:
     return idx
 
 
+def extend_vocabulary(vocab: dict, signs: list[tuple[str, str]]) -> dict:
+    """``vocab`` plus every (label, english) the sign recognizer knows, so the agent can understand, correct to and
+    sign back all of them, not only the app's small hand-written vocabulary (which keeps its hints and aliases)."""
+    out = {**vocab, "signs": list(vocab["signs"])}
+    known = set(word_index(vocab))
+    for label, english in signs:
+        if label in vocab["by_label"] or normalize(label) in known or not _LABEL_RE.match(label):
+            continue
+        out["signs"].append({"label": label, "english": english.replace("_", " ")})
+        known.add(normalize(label))
+    out["by_label"] = {s["label"]: s for s in out["signs"]}
+    return out
+
+
 def letters(word: str) -> list[str]:
     return [c for c in word.upper() if "A" <= c <= "Z" or "0" <= c <= "9"]
 

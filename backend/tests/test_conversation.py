@@ -263,3 +263,22 @@ def test_conversation_can_use_its_own_faster_model(settings, monkeypatch):
     assert build_provider(s).model == "claude-opus-5-5"
     assert build_provider(s, conversation=True).model == "claude-haiku-5-5"
     assert build_provider(settings.model_copy(update={"llm_provider": "anthropic"}), conversation=True).model == "claude-opus-5-5"
+
+
+def test_agent_vocabulary_grows_to_every_sign_the_model_knows(vocab):
+    from app.agent.signing import extend_vocabulary
+
+    big = extend_vocabulary(vocab, [("HELLO", "Hello"), ("WANT", "want"), ("THANK_YOU", "Thank you"), ("bad-label", "x")])
+    assert "WANT" in big["by_label"] and len(big["signs"]) == len(vocab["signs"]) + 1 and "WANT" not in vocab["by_label"]
+    assert plan_signs(["WANT", "HELLO"], big)[0] == {"kind": "sign", "label": "WANT", "english": "want", "hint": None, "has_reference": False}
+    assert "WANT" in ConversationAgent(big, ScriptedProvider())._system()
+
+
+def test_llm_agent_asks_again_when_it_answers_in_text(vocab):
+    from app.llm.providers import NoToolCall
+
+    p = ScriptedProvider(NoToolCall("Hi there!"), ("reply", {"understood": "Hello.", "choices": [{"segment_id": 1, "label": "HELLO"}],
+                                                              "text": "Hi there!", "asl_gloss": ["HELLO"]}))
+    r = ConversationAgent(vocab, p).turn(signs_input(HELLO))
+    assert r.agent == "llm:fake" and r.text == "Hi there!" and r.steps[0]["error"]
+    assert "calling the reply tool" in p.prompts[1]

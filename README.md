@@ -172,10 +172,14 @@ conversation agent instead of the sentence composer.
 - **ASL replies** are an ASL gloss. Vocabulary signs are animated from a reference landmark recording when one
   exists, otherwise shown as the gloss with how it is produced; other words are fingerspelled letter by letter. To
   get animations, export reference recordings from Google's ASL Signs dataset (same download as the training
-  importer): `python scripts/export_sign_refs.py --root ~/datasets/asl-signs`. They go to `backend/data/sign_refs/`
-  and stay local.
+  importer): `python scripts/export_sign_refs.py --root ~/datasets/asl-signs`. After training our own model, export
+  them from your extracted clips instead, which covers every sign the model knows:
+  `python scripts/export_sign_refs.py --clips data/sign_clips`. They go to `backend/data/sign_refs/` and stay local.
+- **Its vocabulary is the model's.** With the trained model installed, the agent understands and can sign back
+  every sign the model knows (366), not only the app's small hand-written vocabulary.
 
-Without an API key the agent still works offline from a small phrase table, taking the recognizer's top guess
+A real conversation needs a language model: set `ANTHROPIC_API_KEY` (or `OPENROUTER_API_KEY`) in `backend/.env`.
+Without one the call shows "Offline" and the agent works from a small phrase table, taking the recognizer's top guess
 for uncertain signs. Only sign labels, scores and typed text are sent to the LLM.
 
 ## Live translation (while you sign)

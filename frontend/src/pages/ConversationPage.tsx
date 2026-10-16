@@ -302,6 +302,11 @@ export function ConversationPage() {
               {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
             </div>
             <span className="rounded-full bg-black/40 px-3 py-1.5 text-sm tabular-nums backdrop-blur-md" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
+            {conv.agent === 'rule' && (
+              <span role="note" title="Add ANTHROPIC_API_KEY or OPENROUTER_API_KEY to backend/.env and restart for a real conversation" className="rounded-full bg-amber-400/90 px-3 py-1.5 text-sm font-medium text-black">
+                Offline: canned replies, no language model connected
+              </span>
+            )}
           </div>
 
           <AgentTile reply={lastAgent} mode={conv.replyMode} thinking={thinking} speaking={speech.speaking} />

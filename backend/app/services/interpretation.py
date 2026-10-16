@@ -15,7 +15,7 @@ import numpy as np
 from ..agent.controller import AgentController
 from ..agent.conversation import ConversationAgent
 from ..agent.planner import LLMPlanner, RulePlanner
-from ..agent.signing import SignLibrary
+from ..agent.signing import SignLibrary, extend_vocabulary
 from ..agent.state import AgentState, Budget
 from ..agent.tools.core import RunContext, build_registry
 from ..config import Settings
@@ -280,7 +280,9 @@ class InterpretationService:
         tr = self.open_live()
         if tr is None:
             return None
-        agent = ConversationAgent(self.vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps)
+        rec = tr.recognizers.get(tr.method) if tr.method == "sign_transformer" else None
+        vocab = extend_vocabulary(self.vocab, rec.label_pairs) if rec is not None else self.vocab
+        agent = ConversationAgent(vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps)
         return ConversationSession(tr, agent, self.sign_library, self.learning)
 
     def close_live(self, tr: LiveTranslator | ConversationSession) -> None:

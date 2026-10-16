@@ -372,6 +372,11 @@ class SignTransformerRecognizer(Recognizer):
         log.warning("%s has no valid %s; using the published model", FINETUNED_FILE, FINETUNED_INFO)
         return None
 
+    @property
+    def label_pairs(self) -> list[tuple[str, str]]:
+        """(vocabulary label, English) for every sign the model knows."""
+        return list(self._labels)
+
     def sign_name(self, label: str) -> str | None:
         """The model's own name for a vocabulary label (what training clips are labelled with)."""
         return next((s for s, (lab, _) in zip(self.signs, self._labels) if lab == label), None)
