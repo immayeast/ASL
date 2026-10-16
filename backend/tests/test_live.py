@@ -16,7 +16,7 @@ from app.llm.providers import ProviderError, ToolCall
 from app.main import create_app
 from app.models.schemas import Candidate, RecognitionResult
 from app.services.live import LiveInputError, LiveTranslator, decode_frame_packet, judge, segment_context
-from app.vision.streaming import StreamFrame, StreamSegmenter
+from app.vision.streaming import SegmenterConfig, StreamFrame, StreamSegmenter
 from app.vision.types import FrameLandmarks, HandObservation
 
 
@@ -55,6 +55,23 @@ def test_segmenter_ignores_resting_hands_and_empty_frames():
         hands = [S._rest_hand(signer, rng, 0.003)] if i < 60 else []
         events += seg.push(StreamFrame(i * 33.3, FrameLandmarks(i, i * 33.3, hands)))
     assert events == [] and seg.state == "idle"
+
+
+def test_segmenter_can_open_a_sign_when_a_hand_comes_into_view():
+    rng = np.random.default_rng(0)
+    signer = S.make_signer("R", rng)
+    still = [S._rest_hand(signer, rng, 0.003)]
+    for gap, expect in ((0.0, "idle"), (300.0, "signing")):
+        seg = StreamSegmenter(SegmenterConfig(hand_entry_gap_ms=gap))
+        for i in range(12):  # no hands, then a still hand appears
+            seg.push(StreamFrame(i * 33.3, FrameLandmarks(i, i * 33.3, still if i >= 10 else [])))
+        assert seg.state == expect
+    # a hand that only flickers out briefly does not reopen a sign
+    seg = StreamSegmenter(SegmenterConfig(hand_entry_gap_ms=300.0))
+    seg.push(StreamFrame(0.0, FrameLandmarks(0, 0.0, still)))
+    seg.state = "idle"
+    seg.push(StreamFrame(33.3, FrameLandmarks(1, 33.3, [])))
+    assert seg.push(StreamFrame(66.6, FrameLandmarks(2, 66.6, still))) == [] and seg.state == "idle"
 
 
 def test_flush_closes_open_sign_and_ends_utterance():

@@ -120,7 +120,7 @@ def main(argv=None) -> int:
         if path is None:
             skipped += 1
             continue
-        saved = args.cache / f"{c['id']}.{args.fps:g}fps.pkl"
+        saved = args.cache / f"{c['id']}.{args.fps:g}fps.c{settings.live_hand_confidence:g}.pkl"
         if saved.exists():
             fls = pickle.loads(saved.read_bytes())
         else:
@@ -128,7 +128,7 @@ def main(argv=None) -> int:
             if len(frames) < 4:
                 skipped += 1
                 continue
-            lm = StreamingLandmarker(settings.mediapipe_dir, use_face=True)
+            lm = StreamingLandmarker(settings.mediapipe_dir, min_confidence=settings.live_hand_confidence, use_face=True)
             fls = []
             for k, (t, img) in enumerate(frames):
                 t0 = time.perf_counter()
@@ -184,10 +184,10 @@ def main(argv=None) -> int:
         "model_file_mb": round(rec.path.stat().st_size / 1e6, 2),
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.with_suffix(".json").write_text(json.dumps({"summary": summary, "clips": results}, indent=1))
+    args.out.parent.joinpath(args.out.name + ".json").write_text(json.dumps({"summary": summary, "clips": results}, indent=1))
     pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
     lm_ms = f"{summary['landmarks_ms_median']:.0f} ms" if summary["landmarks_ms_median"] else "not measured (landmarks came from the cache)"
-    args.out.with_suffix(".md").write_text(f"""# Pretrained sign model on WLASL clips
+    args.out.parent.joinpath(args.out.name + ".md").write_text(f"""# Pretrained sign model on WLASL clips
 
 Real ASL videos the model was never trained on: {summary['clips']} WLASL clips of {summary['signs']} of its 250 signs
 (the clips whose direct download links still work; YouTube links skipped). Each clip went through the app's live

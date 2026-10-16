@@ -6,15 +6,68 @@ import { useConversation, type ChatTurn } from '../hooks/useConversation'
 import { useNow } from '../hooks/useNow'
 import { useSpeech } from '../hooks/useSpeech'
 import { elapsed, pct } from '../lib/format'
-import type { AgentReply, ReplyMode } from '../types/api'
+import type { AgentReply, ReplyMode, UnderstoodWord } from '../types/api'
 
 const CAPTION_MS = 12_000 // how long the latest exchange stays on screen
+const HINT_MS = 5_000
+
+/** The word being fixed: which utterance and which sign in it. */
+type FixTarget = { utteranceId: number; segmentId: number }
+type YouTurn = Extract<ChatTurn, { who: 'you' }>
+
+const unsure = (w: UnderstoodWord) => w.source === 'best_guess' || w.source === 'chosen_from_context' || w.source === 'left_out'
+
+/** What you signed, word by word. Words the agent was unsure of are underlined; tap any word to fix it. */
+function Words({ turn, fixing, onPick, dark = true }: { turn: YouTurn; fixing: FixTarget | null; onPick: (t: FixTarget) => void; dark?: boolean }) {
+  if (!turn.words?.length || turn.utteranceId === undefined) return <>{turn.text}</>
+  const uid = turn.utteranceId
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+      {turn.words.map((w) => {
+        const active = fixing?.utteranceId === uid && fixing.segmentId === w.segment_id
+        return (
+          <button
+            key={w.segment_id}
+            type="button"
+            onClick={() => onPick({ utteranceId: uid, segmentId: w.segment_id })}
+            aria-pressed={active}
+            aria-label={`Fix “${w.english ?? 'left out sign'}”`}
+            className={`rounded-md px-1 ${active ? (dark ? 'bg-white text-black' : 'bg-black/80 text-white') : 'hover:bg-white/20'} ${
+              unsure(w) ? 'underline decoration-amber-300 decoration-dotted decoration-2 underline-offset-4' : ''
+            } ${w.label === null ? 'opacity-60' : ''}`}
+          >
+            {w.english ?? '…'}
+          </button>
+        )
+      })}
+    </span>
+  )
+}
+
+/** Alternatives for the word being fixed, plus typing it in or removing it. */
+function FixBar({ word, onFix, onType, onClose }: { word: UnderstoodWord; onFix: (fix: { label: string; english: string } | null) => void; onType: () => void; onClose: () => void }) {
+  const alts = (word.alternatives ?? []).filter((a) => a.label !== word.label)
+  return (
+    <div role="group" aria-label={`Fix “${word.english ?? 'left out sign'}”`} className="flex max-w-[min(94%,44rem)] flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/55 px-3 py-2 backdrop-blur-md">
+      <span className="text-sm opacity-75">{alts.length ? 'Did you sign' : 'What did you sign?'}</span>
+      {alts.map((a) => (
+        <button key={a.label} type="button" onClick={() => onFix(a)} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">
+          {a.english}
+        </button>
+      ))}
+      <button type="button" onClick={onType} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Type it</button>
+      {word.label !== null && (
+        <button type="button" onClick={() => onFix(null)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Remove</button>
+      )}
+      <button type="button" onClick={onClose} aria-label="Close" className="rounded-full px-2 py-1 text-sm opacity-70 hover:opacity-100">✕</button>
+    </div>
+  )
+}
 
 const TOOL_LABEL: Record<string, string> = {
   remember: 'remembered',
   lookup_signs: 'checked signs',
   reply: 'replied',
-  ask_to_repeat: 'asked you',
 }
 
 function HowItDecided({ reply }: { reply: AgentReply }) {
@@ -26,14 +79,14 @@ function HowItDecided({ reply }: { reply: AgentReply }) {
           {s.error ? 'retried' : TOOL_LABEL[s.tool] ?? s.tool}
         </span>
       ))}
-      {reply.words.some((w) => w.source === 'chosen_from_context') && <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-200">guessed a sign from context</span>}
+      {reply.words.some(unsure) && <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-200">guessed a sign, tap it to fix</span>}
       <span>{reply.agent === 'rule' ? 'offline replies' : reply.agent.replace('llm:', 'via ')}</span>
       {reply.fallback_reason && <span title={reply.fallback_reason}>(fallback)</span>}
     </p>
   )
 }
 
-function Chat({ turns, onClear }: { turns: ChatTurn[]; onClear: () => void }) {
+function Chat({ turns, onClear, fixing, onPick }: { turns: ChatTurn[]; onClear: () => void; fixing: FixTarget | null; onPick: (t: FixTarget) => void }) {
   const end = useRef<HTMLLIElement | null>(null)
   useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [turns.length])
   if (turns.length === 0) return <p className="text-sm opacity-70">Your conversation will appear here.</p>
@@ -43,12 +96,10 @@ function Chat({ turns, onClear }: { turns: ChatTurn[]; onClear: () => void }) {
         {turns.map((t) =>
           t.who === 'you' ? (
             <li key={t.id} className="ml-8 space-y-1 text-right">
-              <p className={`inline-block rounded-2xl rounded-br-md px-3.5 py-2 text-sm ${t.how === 'unclear' ? 'bg-white/10 italic opacity-80' : 'bg-teal-500/90 text-black'}`}>
-                {t.text}
+              <p className="inline-block rounded-2xl rounded-br-md bg-teal-500/90 px-3.5 py-2 text-sm text-black">
+                {t.how === 'signed' && t.words?.length ? <Words turn={t} fixing={fixing} onPick={onPick} dark={false} /> : t.text}
               </p>
-              <p className="text-[11px] opacity-60">
-                {t.how === 'typed' ? 'typed' : t.how === 'chose' ? 'chosen' : t.words?.length ? `signed: ${t.words.map((w) => w.english).join(' · ')}` : 'signed'}
-              </p>
+              <p className="text-[11px] opacity-60">{t.how === 'typed' ? 'typed' : t.words?.some(unsure) ? 'signed, tap a word to fix it' : 'signed'}</p>
             </li>
           ) : (
             <li key={t.id} className="mr-8 space-y-1">
@@ -130,6 +181,8 @@ export function ConversationPage() {
   const [showChat, setShowChat] = useState(false)
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
+  const [fixing, setFixing] = useState<FixTarget | null>(null)
+  const [typingFix, setTypingFix] = useState(false)
   const c = useConversation({ speak: speech.speak, voice: voice && speech.supported })
   const { state, conv, attachVideo, stop } = c
   const [video, setVideo] = useState<HTMLVideoElement | null>(null)
@@ -144,10 +197,23 @@ export function ConversationPage() {
   const now = useNow(on)
   const agentTurns = conv.turns.filter((t): t is Extract<ChatTurn, { who: 'agent' }> => t.who === 'agent')
   const lastAgent = agentTurns[agentTurns.length - 1]?.reply ?? null
-  const lastTurn = conv.turns[conv.turns.length - 1]
-  const lastYou = [...conv.turns].reverse().find((t): t is Extract<ChatTurn, { who: 'you' }> => t.who === 'you')
+  const lastYou = [...conv.turns].reverse().find((t): t is YouTurn => t.who === 'you')
   const recent = (t?: ChatTurn) => !!t && now - t.at < CAPTION_MS
-  const question = lastTurn?.who === 'agent' && lastTurn.reply.kind === 'clarify' && lastTurn.reply.options.length > 0 ? lastTurn.reply : null
+  const fixTurn = fixing ? conv.turns.find((t): t is YouTurn => t.who === 'you' && t.utteranceId === fixing.utteranceId) : undefined
+  const fixWord = fixing ? fixTurn?.words?.find((w) => w.segment_id === fixing.segmentId) ?? null : null
+  const hint = conv.hint && now - conv.hint.at < HINT_MS ? conv.hint.text : null
+  const learned = conv.learned && now - conv.learned.at < HINT_MS && conv.learned.after && conv.learned.before !== conv.learned.after ? conv.learned : null
+  const pick = (t: FixTarget) => setFixing((f) => (f && f.utteranceId === t.utteranceId && f.segmentId === t.segmentId ? null : t))
+  const fix = (f: { label: string; english: string } | { text: string } | null) => {
+    if (fixing && c.correct(fixing.utteranceId, fixing.segmentId, f)) {
+      setFixing(null)
+      if (typingFix) {
+        setTyping(false)
+        setTypingFix(false)
+        setDraft('')
+      }
+    }
+  }
   const top = state.partial?.candidates[0]
   const thinking = conv.thinking > 0
 
@@ -164,7 +230,14 @@ export function ConversationPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (c.sendText(draft)) setDraft('')
+    if (typingFix) {
+      if (draft.trim()) fix({ text: draft })
+    } else if (c.sendText(draft)) setDraft('')
+  }
+  const typeFix = () => {
+    setTypingFix(true)
+    setTyping(true)
+    setDraft('')
   }
 
   return (
@@ -176,7 +249,7 @@ export function ConversationPage() {
           <h2 className="text-2xl font-semibold tracking-tight">Talk with ASL Bridge</h2>
           <p className="text-sm text-muted">
             A video call with an agent that understands your signs. Sign, pause, and it answers in words and voice, or signs back. When it is not
-            sure what you signed, it asks. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
+            sure what you signed, it answers its best guess and you can tap any word of your caption to fix it. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
           </p>
         </div>
         {state.error && !on && (
@@ -193,17 +266,24 @@ export function ConversationPage() {
               <input type="checkbox" checked={voice && speech.supported} disabled={!speech.supported} onChange={(e) => setVoice(e.target.checked)} />
               Speak replies aloud
             </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={conv.learn} onChange={(e) => c.setLearn(e.target.checked)} />
+              Learn from my corrections
+            </label>
           </div>
           <Button variant="primary" onClick={c.start} className="!rounded-full !px-7 !py-3 !text-base">
             Start conversation
           </Button>
         </div>
-        <p className="text-xs text-muted">Camera frames are processed in memory and never stored. Only recognized sign names and your typed text reach the language model.</p>
+        <p className="text-xs text-muted">
+          Camera frames are processed in memory and never stored. Only recognized sign names and your typed text reach the language model. With learning on,
+          a sign you correct is saved on this computer as hand, body and face points (not video) to train the model on your signing.
+        </p>
       </div>
       {!on && conv.turns.length > 1 && (
         <section aria-labelledby="last-conversation" className="mx-auto max-w-2xl rounded-3xl bg-stone-900 p-6 text-white">
           <h2 id="last-conversation" className="mb-3 text-sm font-semibold uppercase tracking-wide opacity-70">Last conversation</h2>
-          <Chat turns={conv.turns} onClear={c.clear} />
+          <Chat turns={conv.turns} onClear={c.clear} fixing={null} onPick={() => undefined} />
         </section>
       )}
 
@@ -238,34 +318,31 @@ export function ConversationPage() {
               </p>
             )}
             <FloatingWords signs={state.signs} now={now} />
-            {recent(lastYou) && lastYou && lastYou.how !== 'unclear' && (
-              <p className="max-w-[min(92%,40rem)] rounded-full bg-black/40 px-4 py-1.5 text-sm backdrop-blur-md">
-                <span className="opacity-60">You: </span>
-                {lastYou.text}
+            {hint && (
+              <p role="status" className="rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">{hint}</p>
+            )}
+            {learned && (
+              <p role="status" className="rounded-full bg-teal-400/90 px-4 py-1.5 text-sm font-medium text-black">
+                Got it, {learned.after?.replace(/_/g, ' ').toLowerCase()}.{learned.saved_clip ? ' Saved to train on.' : ''}
               </p>
             )}
+            {lastYou && (recent(lastYou) || (fixing && fixing.utteranceId === lastYou.utteranceId)) && (
+              <p className="max-w-[min(92%,40rem)] rounded-2xl bg-black/40 px-4 py-1.5 text-base backdrop-blur-md">
+                <span className="opacity-60">You: </span>
+                {lastYou.how === 'signed' ? <Words turn={lastYou} fixing={fixing} onPick={pick} /> : lastYou.text}
+              </p>
+            )}
+            {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onClose={() => setFixing(null)} />}
             {thinking ? (
               <p className="rounded-2xl bg-black/55 px-5 py-2.5 text-base opacity-80 backdrop-blur-md">
                 ASL Bridge is thinking<span className="animate-pulse">…</span>
               </p>
             ) : (
-              lastAgent && (recent(agentTurns[agentTurns.length - 1]) || question) && (
+              lastAgent && recent(agentTurns[agentTurns.length - 1]) && (
                 <p aria-live="polite" className="max-w-[min(92%,48rem)] rounded-2xl bg-white/90 px-6 py-3 text-center text-xl font-medium leading-snug text-ink shadow-xl sm:text-2xl">
                   {lastAgent.text}
                 </p>
               )
-            )}
-            {question && !thinking && (
-              <div role="group" aria-label="Answer the question" className="flex flex-wrap justify-center gap-2">
-                {question.options.map((o) => (
-                  <button key={o.label} type="button" onClick={() => c.choose(o)} className="rounded-full bg-teal-400 px-5 py-2 text-base font-semibold text-black shadow-lg hover:bg-teal-300">
-                    {o.english}
-                  </button>
-                ))}
-                <button type="button" onClick={() => c.choose(null)} className="rounded-full bg-white/20 px-5 py-2 text-base backdrop-blur-md hover:bg-white/30">
-                  None of these
-                </button>
-              </div>
             )}
           </div>
 
@@ -273,12 +350,16 @@ export function ConversationPage() {
             <form onSubmit={submit} className="absolute inset-x-0 bottom-24 mx-auto flex w-[min(92%,36rem)] gap-2 sm:bottom-28">
               <input
                 autoFocus
-                aria-label="Type a message"
+                aria-label={typingFix ? 'What did you sign?' : 'Type a message'}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => e.key === 'Escape' && setTyping(false)}
-                placeholder="Type instead of signing…"
-                maxLength={500}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return
+                  setTyping(false)
+                  setTypingFix(false)
+                }}
+                placeholder={typingFix ? `What “${fixWord?.english ?? 'that sign'}” really was…` : 'Type instead of signing…'}
+                maxLength={typingFix ? 40 : 500}
                 className="min-w-0 flex-1 rounded-full bg-white/90 px-5 py-3 text-ink placeholder:text-stone-500"
               />
               <button type="submit" className="rounded-full bg-teal-400 px-5 font-semibold text-black hover:bg-teal-300">Send</button>
@@ -290,7 +371,7 @@ export function ConversationPage() {
             <RoundButton label={voice ? 'Voice on' : 'Voice off'} onClick={() => setVoice((v) => !v)} disabled={!speech.supported} pressed={voice}>
               {voice ? '🔊' : '🔇'}
             </RoundButton>
-            <RoundButton label="Type instead" onClick={() => setTyping((v) => !v)} pressed={typing}>⌨</RoundButton>
+            <RoundButton label="Type instead" onClick={() => { setTyping((v) => !v); setTypingFix(false) }} pressed={typing && !typingFix}>⌨</RoundButton>
             <RoundButton label="Done signing" onClick={c.endSentence} disabled={state.status !== 'live'}>↵</RoundButton>
             <RoundButton label="Conversation" onClick={() => setShowChat((v) => !v)} pressed={showChat}>☰</RoundButton>
             <RoundButton label="End call" onClick={stop} tone="end">
@@ -303,7 +384,7 @@ export function ConversationPage() {
           {showChat && (
             <aside aria-label="Conversation history" className="absolute bottom-28 left-4 top-20 w-[min(90%,22rem)] overflow-y-auto rounded-2xl bg-black/75 p-4 backdrop-blur-md sm:left-6">
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide opacity-80">Conversation</h2>
-              <Chat turns={conv.turns} onClear={c.clear} />
+              <Chat turns={conv.turns} onClear={c.clear} fixing={fixing} onPick={pick} />
             </aside>
           )}
         </div>

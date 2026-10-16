@@ -32,6 +32,7 @@ from ..vision.recognizer import MODEL_FILE, build_recognizers, load_demo_scenari
 from ..vision.training import Sample, train_bundle
 from . import media_service
 from .conversation import ConversationSession
+from .learning import PersonalLearning
 from .live import LiveTranslator
 
 log = logging.getLogger(__name__)
@@ -67,6 +68,9 @@ class InterpretationService:
         self.landmarker_factory = None  # overridable in tests (live frames without MediaPipe)
         self._live_slots = threading.BoundedSemaphore(settings.live_max_sessions)
         self.sign_library = SignLibrary(settings.sign_refs_dir)
+        from ..vision.sign_model import STORED_POINTS
+
+        self.learning = PersonalLearning(settings.personal_dir, STORED_POINTS) if settings.learn_from_corrections else None
 
     # ------------------------------------------------------------------ helpers
     def planner(self):
@@ -276,7 +280,7 @@ class InterpretationService:
         if tr is None:
             return None
         agent = ConversationAgent(self.vocab, self.provider, max_steps=self.settings.conversation_max_steps)
-        return ConversationSession(tr, agent, self.sign_library)
+        return ConversationSession(tr, agent, self.sign_library, self.learning)
 
     def close_live(self, tr: LiveTranslator | ConversationSession) -> None:
         try:

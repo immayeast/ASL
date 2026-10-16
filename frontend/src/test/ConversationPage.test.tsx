@@ -59,14 +59,14 @@ describe('conversation page', () => {
     speak.mockReset()
   })
 
-  it('talks with the agent: signed turn, spoken reply, ASL reply, clarification and typing', async () => {
+  it('talks with the agent: signed turn, spoken reply, ASL reply, fixing a word and typing', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<ConversationPage />)
     await user.click(screen.getByRole('button', { name: 'Start conversation' }))
     const ws = FakeSocket.last!
     expect(ws.url).toMatch(/\/api\/conversation$/)
     ws.push({ type: 'ready', session_id: 's', method: 'landmark_classifier', model_version: 'v', signs: [], composer: 'rule', notes: [], agent: 'llm:openrouter', mode: 'conversation', reply_mode: 'words' })
-    expect(ws.sentOfType('settings')).toEqual([{ type: 'settings', reply_mode: 'words' }])
+    expect(ws.sentOfType('settings')).toEqual([{ type: 'settings', reply_mode: 'words', learn: true }])
     const call = screen.getByRole('dialog', { name: 'Conversation call' })
 
     ws.push({ type: 'agent_thinking', utterance_id: 1, input: 'signs' })
@@ -74,7 +74,7 @@ describe('conversation page', () => {
     ws.push(reply({ text: 'Hi Sam! Want some water?', understood: 'Hello, water.', words: [{ segment_id: 1, label: 'HELLO', english: 'Hello', source: 'recognized' }],
       steps: [{ tool: 'remember', summary: 'name is Sam' }, { tool: 'reply', summary: 'Hi Sam' }] }))
     expect(within(call).getByText('Hi Sam! Want some water?')).toBeInTheDocument()
-    expect(within(call).getByText('Hello, water.')).toBeInTheDocument()
+    expect(within(call).getByRole('button', { name: 'Fix “Hello”' })).toBeInTheDocument()
     expect(speak).toHaveBeenCalledTimes(1)
 
     // ASL replies play as signs in the agent's tile
@@ -90,11 +90,32 @@ describe('conversation page', () => {
     await act(async () => vi.advanceTimersByTime(1600))
     expect(within(tile).getByText(/fingerspelling/)).toBeInTheDocument()
 
-    // the agent is unsure and asks; tapping an option answers it
-    ws.push(reply({ utterance_id: 3, kind: 'clarify', text: 'Did you mean water or eat?', options: [{ label: 'WATER', english: 'Water' }, { label: 'EAT', english: 'Eat' }] }))
-    const answers = within(call).getByRole('group', { name: 'Answer the question' })
-    await user.click(within(answers).getByRole('button', { name: 'Eat' }))
-    expect(ws.sentOfType('choose')).toEqual([{ type: 'choose', label: 'EAT' }])
+    // the agent answers its best guess; tapping the word offers the alternatives and sends the fix
+    ws.push(reply({ utterance_id: 3, text: 'Water coming up.', understood: 'Water.', confidence: 'partial',
+      words: [{ segment_id: 4, label: 'WATER', english: 'Water', source: 'best_guess', status: 'uncertain', alternatives: [{ label: 'EAT', english: 'Eat' }] }] }))
+    expect(within(call).getByText('Water coming up.')).toBeInTheDocument()
+    await user.click(within(call).getByRole('button', { name: 'Fix “Water”' }))
+    const fixes = within(call).getByRole('group', { name: 'Fix “Water”' })
+    await user.click(within(fixes).getByRole('button', { name: 'Eat' }))
+    expect(ws.sentOfType('correct')).toEqual([{ type: 'correct', utterance_id: 3, segment_id: 4, label: 'EAT', text: null }])
+    expect(within(call).getByRole('button', { name: 'Fix “Eat”' })).toBeInTheDocument()
+    ws.push({ type: 'learned', utterance_id: 3, segment_id: 4, before: 'WATER', after: 'EAT', saved_clip: true, learning: { corrections: 1, confirmed: 1, saved_clips: 1 } })
+    expect(within(call).getByText(/Got it, eat\. Saved to train on\./)).toBeInTheDocument()
+    ws.push(reply({ utterance_id: 3, text: 'Hungry? Let us eat.', understood: 'Eat.', confidence: 'confirmed',
+      words: [{ segment_id: 4, label: 'EAT', english: 'Eat', source: 'confirmed', status: 'uncertain', alternatives: [{ label: 'WATER', english: 'Water' }] }] }))
+    expect(within(call).getByText('Hungry? Let us eat.')).toBeInTheDocument()
+
+    // typing what a sign really was
+    await user.click(within(call).getByRole('button', { name: 'Fix “Eat”' }))
+    await user.click(within(within(call).getByRole('group', { name: 'Fix “Eat”' })).getByRole('button', { name: 'Type it' }))
+    await user.type(within(call).getByLabelText('What did you sign?'), 'coffee{Enter}')
+    expect(ws.sentOfType('correct').at(-1)).toEqual({ type: 'correct', utterance_id: 3, segment_id: 4, label: null, text: 'coffee' })
+
+    // nothing readable: a short hint, not spoken and not a chat turn
+    speak.mockClear()
+    ws.push(reply({ utterance_id: 4, kind: 'missed', text: "Didn't catch that sign. Try again?", confidence: 'unclear' }))
+    expect(within(call).getByText("Didn't catch that sign. Try again?")).toHaveAttribute('role', 'status')
+    expect(speak).not.toHaveBeenCalled()
 
     // typing instead of signing
     await user.click(within(call).getByRole('button', { name: 'Type instead' }))
@@ -103,7 +124,8 @@ describe('conversation page', () => {
 
     await user.click(within(call).getByRole('button', { name: 'Conversation' }))
     const chat = within(call).getByRole('list', { name: 'Conversation' })
-    expect(within(chat).getByText('Eat')).toBeInTheDocument()
+    expect(within(chat).getByRole('button', { name: 'Fix “coffee”' })).toBeInTheDocument()
+    expect(within(chat).queryByText("Didn't catch that sign. Try again?")).toBeNull()
     expect(within(chat).getByText('my name is Sam')).toBeInTheDocument()
     expect(within(chat).getByText('remembered')).toBeInTheDocument()
 

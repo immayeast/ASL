@@ -74,31 +74,40 @@ def test_rule_agent_greets_replies_and_remembers_turns(vocab):
     assert [t.role for t in a.memory.turns] == ["agent", "user", "agent"]
 
 
-def test_rule_agent_asks_to_choose_then_uses_the_answer(vocab):
+def test_rule_agent_answers_its_best_guess_and_offers_alternatives(vocab):
     a = ConversationAgent(vocab)
     r = a.turn(signs_input(HELLO, UNSURE))
-    assert r.kind == "clarify" and [o["label"] for o in r.options] == ["WATER", "EAT"] and r.confidence == "partial"
-    assert a.memory.pending is not None and a.memory.repeat_streak == 1
+    assert r.kind == "reply" and r.confidence == "partial" and r.options == [] and a.memory.pending is None
+    assert r.words[1]["label"] == "WATER" and r.words[1]["source"] == "best_guess" and r.words[1]["status"] == "uncertain"
+    assert r.words[1]["alternatives"] == [{"label": "EAT", "english": "Eat"}]
+
+
+def test_correction_re_answers_and_is_remembered(vocab):
+    a = ConversationAgent(vocab)
+    a.turn(signs_input(HELLO, UNSURE))
     with pytest.raises(InvalidAction):
-        a.choice_input(5, "FRIEND")
-    r2 = a.turn(a.choice_input(5, "WATER"))
-    assert r2.kind == "reply" and r2.confidence == "confirmed" and "drink" in r2.text.lower()
-    assert [w["source"] for w in r2.words] == ["recognized", "confirmed"]
-    assert a.memory.pending is None and a.memory.repeat_streak == 0
+        a.correction_input(1, 2, "FRIEND_NOT_A_SIGN")
+    with pytest.raises(InvalidAction):
+        a.correction_input(99, 2, "EAT")
+    inp = a.correction_input(1, 2, "EAT")
+    assert inp.kind == "correction" and inp.correction == {"segment_id": 2, "before": "WATER", "after": "EAT"}
+    r = a.turn(inp)
+    assert r.kind == "reply" and r.confidence == "confirmed" and "eat" in r.text.lower()
+    assert [w["source"] for w in r.words] == ["recognized", "confirmed"]
+    assert a.memory.corrections == ["WATER -> EAT"] and a.memory.turns[-2].kind == "corrected"
+    # typed fix and removing the word
+    typed = a.correction_input(1, 2, None, "coffee")
+    assert typed.signs[1].english == "coffee" and typed.correction["after"] == "COFFEE"
+    assert [s.segment_id for s in a.correction_input(1, 2, None).signs] == [1]
 
 
 def test_unclear_utterance_asks_to_repeat_and_then_suggests_typing(vocab):
     p = ScriptedProvider()  # must never be called for an unreadable utterance
     a = ConversationAgent(vocab, p)
-    texts = [a.turn(signs_input(uid=i, unrecognized=1)).text for i in range(3)]
-    assert "again" in texts[0] and "type" in texts[2] and p.prompts == []
-
-
-def test_none_of_these_asks_again(vocab):
-    a = ConversationAgent(vocab)
-    a.turn(signs_input(UNSURE))
-    r = a.turn(a.choice_input(2, None))
-    assert r.kind == "clarify" and "again" in r.text
+    replies = [a.turn(signs_input(uid=i, unrecognized=1)) for i in range(3)]
+    assert all(r.kind == "missed" and r.gloss == [] for r in replies)
+    assert "again" in replies[0].text and "type" in replies[2].text and p.prompts == []
+    assert all(t.role == "user" for t in a.memory.turns[1:])  # a miss is a hint, not an agent turn
 
 
 def test_typed_message_gets_a_reply(vocab):
@@ -119,7 +128,8 @@ def test_llm_agent_uses_tools_then_replies_with_memory(vocab):
     a = ConversationAgent(vocab, p)
     r = a.turn(signs_input(HELLO, UNSURE))
     assert r.kind == "reply" and r.agent == "llm:fake" and r.fallback_reason is None
-    assert r.words[1] == {"segment_id": 2, "label": "WATER", "english": "Water", "source": "chosen_from_context"}
+    assert r.words[1] == {"segment_id": 2, "label": "WATER", "english": "Water", "source": "chosen_from_context",
+                         "status": "uncertain", "alternatives": [{"label": "EAT", "english": "Eat"}]}
     assert r.gloss[-1] == "FS:NOTASIGN"  # unknown labels are fingerspelled, not trusted
     assert [s["tool"] for s in r.steps] == ["remember", "lookup_signs", "reply"]
     assert a.memory.facts == ["The signer's name is Sam."]
@@ -144,29 +154,20 @@ def test_llm_agent_corrects_itself_after_a_rejected_call(vocab):
     assert r.steps[0]["error"] and "cannot be changed" in json.loads(p.prompts[1].split("(JSON):\n")[-1])[0]["error"]
 
 
-def test_llm_agent_ask_to_repeat_offers_only_real_candidates(vocab):
-    bad = ("ask_to_repeat", {"message": "Water or friend?", "segment_id": 2, "options": ["WATER", "FRIEND"]})
-    good = ("ask_to_repeat", {"message": "Did you mean water or eat?", "segment_id": 2, "options": ["WATER", "EAT"]})
-    a = ConversationAgent(vocab, ScriptedProvider(bad, good))
-    r = a.turn(signs_input(HELLO, UNSURE))
-    assert r.kind == "clarify" and [o["english"] for o in r.options] == ["Water", "Eat"]
-    assert a.memory.pending.segment_id == 2
-
-
-def test_llm_agent_cannot_ask_more_than_twice_in_a_row(vocab):
-    ask = ("ask_to_repeat", {"message": "Again?", "segment_id": None, "options": []})
-    a = ConversationAgent(vocab, ScriptedProvider(ask, ask, ask, ("reply", {"understood": "", "choices": [{"segment_id": 2, "label": None}],
-                                                                             "text": "I'm not sure, but hello!", "asl_gloss": ["HELLO"]})))
-    a.turn(signs_input(UNSURE, uid=1))
-    a.turn(signs_input(UNSURE, uid=2))
-    r = a.turn(signs_input(UNSURE, uid=3))
-    assert r.kind == "reply" and r.steps[0]["error"]
+def test_llm_agent_never_asks_it_answers(vocab):
+    ask = ("ask_to_repeat", {"message": "Water or eat?", "segment_id": 2, "options": ["WATER", "EAT"]})
+    p = ScriptedProvider(ask, ("reply", {"understood": "Hello, water.", "choices": [{"segment_id": 1, "label": "HELLO"},
+                                                                                     {"segment_id": 2, "label": None}],
+                                         "text": "Hi! What can I get you?", "asl_gloss": ["HELLO"]}))
+    r = ConversationAgent(vocab, p).turn(signs_input(HELLO, UNSURE))
+    assert "ask_to_repeat" not in p.tools[0] and r.steps[0]["error"]
+    assert r.kind == "reply" and r.words[1]["label"] is None and r.words[1]["source"] == "left_out"
 
 
 def test_last_step_only_offers_terminal_tools_and_falls_back(vocab):
     p = ScriptedProvider(*[("remember", {"fact": f"f{i}"}) for i in range(4)])
     r = ConversationAgent(vocab, p, max_steps=4).turn(signs_input(HELLO))
-    assert p.tools[-1] == ["reply", "ask_to_repeat"]
+    assert p.tools[-1] == ["reply"]
     assert r.agent == "rule" and "no valid reply" in r.fallback_reason
 
 
@@ -219,7 +220,7 @@ def test_conversation_socket_answers_signs_text_and_choices(app):
         assert reply["kind"] == "reply" and reply["understood"] == "Hello." and reply["signs"][0]["kind"] == "sign"
 
         ws.send_text(json.dumps({"type": "settings", "reply_mode": "asl"}))
-        assert receive_until(ws, "settings")[-1] == {"type": "settings", "reply_mode": "asl"}
+        assert receive_until(ws, "settings")[-1] == {"type": "settings", "reply_mode": "asl", "learn": True}
         ws.send_text(json.dumps({"type": "text", "text": "my name is Sam"}))
         typed = receive_until(ws, "agent_reply")[-1]
         assert typed["confidence"] == "typed" and typed["understood"] == "my name is Sam"

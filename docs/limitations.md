@@ -68,7 +68,9 @@
 - Trained on ASL Citizen, it scored 83% top-1 and 95% top-5 over 366 signs on 11 signers it never saw, against 59% /
   77% for the published model on the same clips ([evaluation/results/asl-citizen-body-model.md](../evaluation/results/asl-citizen-body-model.md)).
   Those are isolated, centred webcam clips; continuous signing in a live conversation has not been measured yet.
-- The live segmenter's settings were tuned for the published model and have not been re-tuned for this one.
+- The live segmenter's settings were tuned on WLASL clips; continuous webcam signing may need different pauses.
+- Learning from corrections adjusts candidate scores right away, but the model itself only improves after
+  retraining with the saved clips. A handful of fixes per sign is not enough to learn a brand-new sign well.
 
 ## Conversation
 
@@ -102,5 +104,6 @@
 3. Co-design the vocabulary, feedback flow and clarification UX with Deaf signers and interpreters.
 4. Continuous signing: a learned sign-boundary model (instead of the pause heuristic in live mode) and a sequence
    model over glosses.
-5. Active learning: turn confirmed clarifications and corrections into consented training samples.
+5. Active learning: corrections already become training clips; next is retraining in the background and
+   measuring how much a signer's own clips help.
 6. Compare rule and LLM planners on the same benchmark, including cost and latency.

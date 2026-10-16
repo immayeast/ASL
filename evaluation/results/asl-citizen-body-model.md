@@ -19,3 +19,18 @@ same landmarks from the app's own MediaPipe path. The model is a 9.3 MB ONNX fil
 Caveat: ASL Citizen's training and test videos were recorded in the same way (home webcams, one sign per clip,
 signer facing the camera), so live signing in a conversation, where the app has to find each sign's start and end,
 will score lower. The next check is live use.
+
+## The same model through the app's live path (WLASL)
+
+`evaluation/wlasl_eval.py` on the 124 WLASL clips (different signers and cameras, never trained on) whose videos
+still download, streamed through the app's live segmenter at 15 frames per second:
+
+| | Published model | Ours |
+|---|---|---|
+| Whole clip, top-1 / top-5 | 46% / 69% | 71% / 88% |
+| Whole clip without lip points, top-1 | 26% | 68% |
+| Live (segmenter finds the sign), top-1 / top-5 | 47% / 61% | 67% / 83% |
+
+Live numbers use hand detection at 0.35 confidence (0.5 gave 66% / 80% with our model) and the hand-entry trigger
+(a sign opens as soon as a hand comes into view; without it, 64% / 79%). Longer or shorter pre-roll and pauses
+(400 to 900 ms, 250 to 500 ms) changed live top-1 by at most one clip, so the segmenter settings were kept.

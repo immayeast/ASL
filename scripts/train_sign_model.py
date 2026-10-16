@@ -14,6 +14,10 @@ Two kinds of model (--arch):
   python scripts/train_sign_model.py --clips data/sign_clips --arch published
   python scripts/train_sign_model.py --clips data/sign_clips --no-install    # just the report
 
+Signs you corrected in a conversation (saved in backend/data/personal/ while "learn from my corrections" is on)
+are added to the training clips and drawn --personal-weight times as often, so the model learns your signing. A
+word you typed in becomes a new sign once it has --min-clips clips. Use --personal none to leave them out.
+
 Accuracy is measured on the test split (signers kept out of training), next to the published model's on the
 same clips. The model is installed as backend/assets/sign_model/asl_finetuned.onnx (+ .json); the app uses it
 after a restart. Delete those two files to go back to the published model.
@@ -35,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
-from sign_training.clips import BACKEND, KEEP, expand  # noqa: E402
+from sign_training.clips import BACKEND, KEEP, expand, norm  # noqa: E402
 
 from app.vision import sign_model as M  # noqa: E402
 
@@ -115,6 +119,9 @@ def main(argv=None) -> int:
     ap.add_argument("--teacher", type=Path, default=BACKEND / "assets" / "sign_model" / M.MODEL_FILE,
                     help="the published model (TFLite)")
     ap.add_argument("--out", type=Path, default=Path("runs/sign_model"))
+    ap.add_argument("--personal", default=str(BACKEND / "data" / "personal"),
+                    help="folder of clips saved from your corrections in the app ('none' to leave them out)")
+    ap.add_argument("--personal-weight", type=float, default=3.0, help="how much more often a personal clip is drawn")
     ap.add_argument("--epochs", type=int, default=0, help="default: 80 for body, 40 for published")
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=0.0, help="default: 1e-3 for body, 2e-4 for published")
@@ -139,6 +146,12 @@ def main(argv=None) -> int:
     train, val, test = (load_split(args.clips, s) for s in ("train", "val", "test"))
     if not train:
         raise SystemExit(f"No training clips in {args.clips}. Run scripts/extract_sign_clips.py first.")
+    if args.personal != "none":
+        known = {norm(s): s for s in {r[1] for r in train} | set(M.SIGNS)}
+        mine = [(c, known.get(norm(s), norm(s)), "me") for c, s, _ in load_split(Path(args.personal), "train")]
+        if mine:
+            print(f"Adding {len(mine)} clips from your corrections ({args.personal})")
+        train += mine
     counts = Counter(s for _, s, _ in train)
     enough = {s for s, n in counts.items() if n >= args.min_clips}
     new = sorted(s for s in enough if s not in M.SIGNS)
@@ -190,7 +203,8 @@ def main(argv=None) -> int:
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=[lr, head_lr], total_steps=steps, pct_start=0.1)
     y_train = np.array([cls[s] for _, s, _ in train])
     y_val = np.array([cls[s] for _, s, _ in val])
-    w = np.array([1.0 / np.sqrt(counts[s]) for _, s, _ in train])  # rarer signs drawn more often
+    w = np.array([(args.personal_weight if who == "me" else 1.0) / np.sqrt(counts[s])  # rarer signs drawn more often
+                  for _, s, who in train])
     w /= w.sum()
     best, best_acc, t0 = None, -1.0, time.time()
     for epoch in range(1, epochs + 1):

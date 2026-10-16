@@ -214,6 +214,9 @@ BODY_POINTS = np.concatenate([
 ]).astype(int)
 N_BODY = BODY_POINTS.size  # 153
 BODY_FEATURES = N_BODY * 2 + 42 * 2 + 3  # positions, both hand shapes, which parts were seen
+# what a training clip keeps per frame (scripts/extract_sign_clips.py and learning from corrections): every point
+# either model reads
+STORED_POINTS = np.unique(np.concatenate((COLS_LEFT, COLS_RIGHT, BODY_POINTS)))
 
 
 def _mirror_perm() -> np.ndarray:
@@ -366,6 +369,10 @@ class SignTransformerRecognizer(Recognizer):
             pass
         log.warning("%s has no valid %s; using the published model", FINETUNED_FILE, FINETUNED_INFO)
         return None
+
+    def sign_name(self, label: str) -> str | None:
+        """The model's own name for a vocabulary label (what training clips are labelled with)."""
+        return next((s for s, (lab, _) in zip(self.signs, self._labels) if lab == label), None)
 
     @property
     def body_input(self) -> bool:

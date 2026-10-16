@@ -112,6 +112,10 @@ the published model's on the same clips, then installs `backend/assets/sign_mode
 backend to use it, and delete that file (and its `.json`) to go back. Your own clips work too: `--csv clips.csv`
 with columns `path,label,signer,split`. The sign list is in `scripts/sign_training/clips.py`, or pass `--signs file.txt`.
 
+Signs you correct during a conversation (see below) are saved in `backend/data/personal/` and the trainer adds them
+to its training clips, drawn three times as often (`--personal-weight`), so retraining fits the model to your
+signing. A word you typed in becomes a new sign once it has four such clips. `--personal none` leaves them out.
+
 ## Train the recognizer
 
 On the **Teach** page, record at least 4 clips for each of at least 2 signs (more signs, more clips and several
@@ -146,14 +150,21 @@ conversation agent instead of the sentence composer.
 - **It keeps the conversation.** Each turn sees the recent exchange and facts it chose to remember about you (for
   example your name), so it can answer follow-ups.
 - **It works with tools.** With an LLM configured (Anthropic or OpenRouter), the agent runs a short tool loop:
-  `remember` a fact, `lookup_signs` to check which words it can sign, then either `reply` or `ask_to_repeat`.
-  Every call is validated (it cannot change a sign the recognizer accepted, and can only pick or offer the
+  `remember` a fact, `lookup_signs` to check which words it can sign, then `reply`.
+  Every call is validated (it cannot change a sign the recognizer accepted, and can only pick the
   recognizer's own candidates); a rejected call is fed back so it can correct itself. The chat panel shows what it did.
 - **It infers unclear signs from context.** For each sign it gets the recognizer's top five guesses with
   probabilities, including low-confidence ones, and picks the one that makes sense in the conversation.
-- **It asks when unsure.** If nothing in an utterance was recognized it asks you to sign again without calling the
-  LLM. If a sign was uncertain it can ask "water or eat?" and you answer by tapping. After two questions in a row
-  it stops asking and suggests typing.
+- **It answers instead of asking.** For an uncertain sign the agent goes with its best reading and answers. Your
+  caption shows what it understood, with guessed words underlined; tap any word to see the recognizer's other
+  readings, pick the right one, type what it was, or remove it. The agent then re-answers. If nothing in an
+  utterance was readable, a short hint says so (without calling the LLM), and after two in a row it suggests typing.
+- **It learns from your fixes.** Each fix counts right away: later signs that look like one it misread before lean
+  towards what you meant. With **Learn from my corrections** on (the default), the fixed sign's landmarks (hand,
+  body and face points, never video) are also saved to `backend/data/personal/` as a training clip for the next
+  training run (see above).
+- **A sign starts when your hand comes up.** Raising a hand into view opens a sign at once, so the start of a
+  sign is not lost while the hand is still slow, and the call sends 640-pixel frames so hands further away are found.
 - **You can type instead** with the keyboard button, for words the recognizer does not know.
 - **ASL replies** are an ASL gloss. Vocabulary signs are animated from a reference landmark recording when one
   exists, otherwise shown as the gloss with how it is produced; other words are fingerspelled letter by letter. To
@@ -161,8 +172,8 @@ conversation agent instead of the sentence composer.
   importer): `python scripts/export_sign_refs.py --root ~/datasets/asl-signs`. They go to `backend/data/sign_refs/`
   and stay local.
 
-Without an API key the agent still works offline from a small phrase table, and still asks when a sign is
-uncertain. Only sign labels, scores and typed text are sent to the LLM.
+Without an API key the agent still works offline from a small phrase table, taking the recognizer's top guess
+for uncertain signs. Only sign labels, scores and typed text are sent to the LLM.
 
 ## Live translation (while you sign)
 
@@ -248,6 +259,8 @@ wrong. Full table: [evaluation/results/synthetic-rule.md](evaluation/results/syn
 - Kept: landmark-derived summaries, scores, the trace and feedback. History lets you delete a session or everything.
 - The camera turns on only when you ask and turns off after recording. The microphone is never used.
 - Live translation processes frames in memory and never stores them. Only labels and scores reach the LLM.
+- In a conversation, a sign you correct is saved as landmark points (not video) in `backend/data/personal/` while
+  "Learn from my corrections" is on. Delete that folder to forget them.
 
 ## Configuration
 

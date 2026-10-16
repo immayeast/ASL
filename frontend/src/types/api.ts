@@ -226,16 +226,28 @@ export type SignPlanItem =
   | { kind: 'sign'; label: string; english: string; hint: string | null; has_reference: boolean }
   | { kind: 'fingerspell'; word: string; letters: string[] }
 
+/** One word of what the agent understood. Uncertain words carry the recognizer's other readings so the signer can
+ * tap to fix them; label null means the agent left that sign out. */
+export interface UnderstoodWord {
+  segment_id: number
+  label: string | null
+  english: string | null
+  source: 'recognized' | 'confirmed' | 'best_guess' | 'chosen_from_context' | 'left_out'
+  status?: 'accepted' | 'uncertain'
+  alternatives?: { label: string; english: string }[]
+}
+
 export interface AgentReply {
   type: 'agent_reply'
   utterance_id: number
-  kind: 'greeting' | 'reply' | 'clarify'
+  /** missed: nothing in the utterance was readable; a hint under the captions, not a turn of the conversation */
+  kind: 'greeting' | 'reply' | 'clarify' | 'missed'
   text: string
   gloss: string[]
   signs: SignPlanItem[]
   agent: string
   understood: string | null
-  words: { segment_id: number; label: string; english: string; source: 'recognized' | 'chosen_from_context' | 'confirmed' }[]
+  words: UnderstoodWord[]
   options: { label: string; english: string }[]
   steps: { tool: string; summary: string; error?: boolean }[]
   confidence: 'clear' | 'partial' | 'unclear' | 'typed' | 'confirmed' | null
@@ -245,8 +257,21 @@ export interface AgentReply {
 
 export type ConversationMessage =
   | AgentReply
-  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' }
-  | { type: 'settings'; reply_mode: ReplyMode }
+  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' }
+  | { type: 'settings'; reply_mode: ReplyMode; learn?: boolean }
+  | LearnedMessage
+
+/** Acknowledges a correction: what the word was read as, what the signer said it was, and whether its landmarks
+ * were saved as a training clip. */
+export interface LearnedMessage {
+  type: 'learned'
+  utterance_id: number
+  segment_id: number
+  before: string | null
+  after: string | null
+  saved_clip: boolean
+  learning: { corrections: number; confirmed: number; saved_clips: number } | null
+}
 
 /** A reference recording of one sign: 2D landmarks per frame, from the signer's point of view. */
 export interface SignReference {

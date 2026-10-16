@@ -8,6 +8,7 @@ import synthetic as S
 from app.agent.conversation import ConversationAgent
 from app.agent.signing import SignLibrary
 from app.services.conversation import ConversationSession
+from app.services.learning import PersonalLearning
 from app.services.live import LiveTranslator
 from app.vision import sign_model as M
 from app.vision.types import FrameLandmarks, HandObservation, MediaContext, Segment
@@ -106,7 +107,8 @@ def test_live_prefers_the_pretrained_model_and_keeps_low_confidence_signs_for_th
     tr = LiveTranslator(settings, vocab, {"sign_transformer": rec})
     assert tr.method == "sign_transformer" and "HELLO" in tr.ready_message()["signs"]
     assert tr.segmenter.cfg.pre_roll_ms == 600.0  # longer lead-in for the transformer (tuned on WLASL)
-    conv = ConversationSession(tr, ConversationAgent(vocab), SignLibrary(settings.sign_refs_dir))
+    learning = PersonalLearning(settings.personal_dir, M.STORED_POINTS)
+    conv = ConversationSession(tr, ConversationAgent(vocab), SignLibrary(settings.sign_refs_dir), learning=learning)
     msgs, inputs = [], []
     for t, fl in _stream(["WATER"], 3).frames:
         out = tr.on_landmarks({"type": "landmarks", "t": t, "pose": fl.pose.tolist() if fl.pose is not None else None,
@@ -117,7 +119,36 @@ def test_live_prefers_the_pretrained_model_and_keeps_low_confidence_signs_for_th
     assert sign["method"] == "sign_transformer" and sign["status"] == "uncertain" and any(m["type"] == "partial" for m in msgs)
     assert len(inputs) == 1 and inputs[0].signs[0].candidates[1]["label"] == "DRINK"
     reply = conv.respond(inputs[0])
-    assert reply["kind"] == "clarify" and [o["label"] for o in reply["options"]][:2] == ["WATER", "DRINK"]
+    word = reply["words"][0]
+    assert reply["kind"] == "reply" and word["label"] == "WATER" and word["alternatives"][0]["label"] == "DRINK"
+    # the signer taps DRINK: the agent re-answers and the sign's landmarks become a training clip
+    seg = word["segment_id"]
+    assert len(tr.sign_frames[seg]) > 0
+    inp, ack = conv.correction({"utterance_id": reply["utterance_id"], "segment_id": seg, "label": "DRINK"})
+    assert inp.kind == "correction" and ack["before"] == "WATER" and ack["after"] == "DRINK" and ack["saved_clip"]
+    rows = (settings.personal_dir / "train.csv").read_text().splitlines()
+    assert rows[0] == "file,sign,signer" and rows[1].endswith(",drink,me")
+    clip = np.load(settings.personal_dir / "train" / rows[1].split(",")[0])
+    assert clip.dtype == np.float16 and clip.shape[1:] == (len(M.STORED_POINTS), 2) and not np.isnan(clip).all()
+    # confirming the same word only learns, and turning learning off stops saving clips
+    assert conv.correction({"utterance_id": reply["utterance_id"], "segment_id": seg, "label": "WATER"})[0] is None
+    conv.set_reply_mode({"learn": False})
+    _, ack = conv.correction({"utterance_id": reply["utterance_id"], "segment_id": seg, "label": "DRINK"})
+    assert not ack["saved_clip"] and ack["learning"] == {"corrections": 2, "confirmed": 3, "saved_clips": 2}
+
+
+def test_personal_learning_boosts_what_the_signer_meant(tmp_path):
+    from app.agent.composer import UtteranceSign
+    lr = PersonalLearning(tmp_path)
+    cands = [{"label": "WATER", "english": "Water", "score": 0.5}, {"label": "DRINK", "english": "Drink", "score": 0.3}]
+    sign = UtteranceSign(1, "accepted", "WATER", "Water", 0.5, cands)
+    assert lr.adjust(sign) is sign  # nothing learned yet
+    lr.record("WATER", "DRINK")
+    lr.record("WATER", "DRINK")
+    out = lr.adjust(sign)
+    assert out.status == "uncertain" and out.candidates[0]["label"] == "DRINK" and out.candidates[0]["learned"]
+    assert PersonalLearning(tmp_path).confusions["WATER>DRINK"] == 2  # persisted
+    assert lr.record("WATER", None) is None and lr.stats() == {"corrections": 2, "confirmed": 2, "saved_clips": 0}
 
 
 def test_landmarks_message_accepts_face_points(settings, vocab):

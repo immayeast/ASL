@@ -197,11 +197,11 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
     return "unrecognized", f"best score {top:.2f} is too low"
 
 
-# The pretrained transformer was trained on whole clips that include the hand rising into place, and it
-# reads holds and repetitions as part of a sign: keep more lead-in and let a sign pause a little longer
-# before closing it. Tuned on real WLASL clips (evaluation/wlasl_eval.py): top-1 37% -> 43%, one segment per
-# single-sign clip 90% -> 94%.
-TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0)
+# The sign transformers were trained on whole clips that include the hand rising into place, and they read holds
+# and repetitions as part of a sign: open a sign as soon as a hand comes into view, keep more lead-in, and let a sign
+# pause a little longer before closing it. Tuned on real WLASL clips (evaluation/wlasl_eval.py) with the published
+# model: top-1 37% -> 46% (the whole-clip ceiling), one segment per single-sign clip 90% -> 98%.
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0)
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 
@@ -221,7 +221,8 @@ class LiveTranslator:
         self.composer = LLMComposer(provider) if provider else RuleComposer()
         self.session_id = uuid.uuid4().hex
         self._landmarker_factory = landmarker_factory or (lambda: StreamingLandmarker(
-            settings.mediapipe_dir, use_face=settings.live_face_landmarks and self.method == "sign_transformer"))
+            settings.mediapipe_dir, min_confidence=settings.live_hand_confidence,
+            use_face=settings.live_face_landmarks and self.method == "sign_transformer"))
         self._landmarker = None
         self._index = 0
         self._last_t = -float("inf")
@@ -236,6 +237,8 @@ class LiveTranslator:
         self.segmenter = StreamSegmenter(segmenter_config)
         self.keep_images = self.method == "gesture_pretrained"
         self.stats = {"frames": 0, "frames_with_hands": 0, "signs": 0, "accepted": 0}
+        # landmarks of recent signs (Holistic layout), so a sign the signer corrects can become a training clip
+        self.sign_frames: dict[int, np.ndarray] = {}
 
     # ------------------------------------------------------------------ status
     def _pick_method(self) -> str | None:
@@ -349,6 +352,12 @@ class LiveTranslator:
         if self.method is None:
             msg.update(status="no_recognizer", reason="no recognizer is available", label=None, english=None, score=None, candidates=[])
             return msg
+        if self.method == "sign_transformer" and ev.frames:
+            from ..vision.sign_model import holistic_frame
+
+            self.sign_frames[ev.segment_id] = np.stack([holistic_frame(f.landmarks) for f in ev.frames])
+            for k in sorted(self.sign_frames)[:-40]:
+                del self.sign_frames[k]
         attempts = []
         for mirrored in (False, True):
             res = self._recognize(ev.frames, mirrored)

@@ -45,6 +45,9 @@ class SegmenterConfig:
     activity_ref_ms: float = 80.0  # activity is measured over roughly this interval
     shape_weight: float = 1.0  # handshape change counts this much relative to wrist travel
     smooth_ms: float = 50.0  # landmark smoothing time constant
+    # Open a sign as soon as a hand comes into view after being out of view this long (a sign usually starts with
+    # the hand rising into the picture, before it moves fast enough to pass start_activity). 0 = off.
+    hand_entry_gap_ms: float = 0.0
 
 
 @dataclass
@@ -137,15 +140,21 @@ class StreamSegmenter:
         has_hands = bool(frame.landmarks.hands)
         frame.activity = self.activity(frame.landmarks, t)
         act = frame.activity or 0.0
+        prev_hand_t = self._last_hand_t
         if has_hands:
             self._last_hand_t = t
+        entered = (has_hands and c.hand_entry_gap_ms > 0
+                   and (prev_hand_t is None or t - prev_hand_t >= c.hand_entry_gap_ms))
         events: list[SegmentEvent] = []
 
         if self.state == "idle":
             self._pre.append(frame)
             while self._pre and t - self._pre[0].t_ms > c.pre_roll_ms + c.start_ms:
                 self._pre.popleft()
-            if has_hands and act >= c.start_activity:
+            if entered:
+                self._active_since = t
+                self._open(events)
+            elif has_hands and act >= c.start_activity:
                 if self._active_since is None:
                     self._active_since = t
                 if t - self._active_since >= c.start_ms:

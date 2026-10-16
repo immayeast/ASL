@@ -38,7 +38,7 @@ ALIASES = {"thank": "thankyou", "mine": "minemy", "my": "minemy", "we": "weus", 
 
 # the Holistic points either model reads: the published one's lips, hands and arms, plus the body-relative
 # model's upper body, eyebrows and eyes
-KEEP = np.unique(np.concatenate((M.COLS_LEFT, M.COLS_RIGHT, M.BODY_POINTS)))
+KEEP = M.STORED_POINTS
 EXTRACT_FPS = 15.0
 EXTRACT_WIDTH = 480  # the browser sends 480-pixel-wide frames; train on what the app will see
 

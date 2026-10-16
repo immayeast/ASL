@@ -11,17 +11,21 @@ import threading
 from collections import defaultdict
 
 from ..agent.conversation import AgentReply, ConversationAgent, InvalidAction, UserInput
-from ..agent.signing import SignLibrary, plan_signs
+from ..agent.signing import SignLibrary, normalize, plan_signs
+from .learning import PersonalLearning
 from .live import LiveInputError, LiveOutput, LiveTranslator
 
 MAX_TEXT_CHARS = 500
 
 
 class ConversationSession:
-    def __init__(self, translator: LiveTranslator, agent: ConversationAgent, library: SignLibrary):
+    def __init__(self, translator: LiveTranslator, agent: ConversationAgent, library: SignLibrary,
+                 learning: PersonalLearning | None = None):
         self.tr = translator
         self.agent = agent
         self.library = library
+        self.learning = learning
+        self.learn = learning is not None  # save corrected signs as training clips (the signer can turn it off)
         self._lock = threading.Lock()  # one agent turn at a time: turns share the conversation memory
         self._unrecognized: dict[int, int] = defaultdict(int)
         self._typed_id = 0
@@ -39,7 +43,8 @@ class ConversationSession:
         msg = self.tr.ready_message()
         msg["notes"] = [n.replace("Captions cover", "The agent understands") for n in msg["notes"]]
         msg.update(mode="conversation", agent=self.agent.name, reply_mode=self.agent.reply_mode,
-                   sign_references=len(self.library.labels()))
+                   sign_references=len(self.library.labels()), learn=self.learn,
+                   learning=self.learning.stats() if self.learning else None)
         return msg
 
     def reply_message(self, reply: AgentReply) -> dict:
@@ -62,7 +67,8 @@ class ConversationSession:
                 uid = m["utterance_id"]
                 missed = self._unrecognized.pop(uid, 0)
                 if uid in ready:
-                    inputs.append(UserInput(uid, "signs", ready[uid], unrecognized=missed))
+                    signs = [self.learning.adjust(x) for x in ready[uid]] if self.learning else ready[uid]
+                    inputs.append(UserInput(uid, "signs", signs, unrecognized=missed))
                 elif missed:
                     inputs.append(UserInput(uid, "signs", [], unrecognized=missed))
         return inputs
@@ -87,12 +93,42 @@ class ConversationSession:
             except InvalidAction as e:
                 raise LiveInputError("no_question", str(e)) from e
 
-    def set_reply_mode(self, msg: dict) -> dict:
+    def correction(self, msg: dict) -> tuple[UserInput | None, dict]:
+        """The signer fixed (or confirmed) one word of what they signed: {"type": "correct", "utterance_id",
+        "segment_id", "label": str | null, "text": str | null}. Learns from it, and returns the re-answer turn to
+        run (None when the word was only confirmed) and an acknowledgement message for the page."""
         try:
-            self.agent.set_reply_mode(str(msg.get("reply_mode")))
-        except ValueError as e:
-            raise LiveInputError("bad_message", str(e)) from e
-        return {"type": "settings", "reply_mode": self.agent.reply_mode}
+            uid, seg = int(msg.get("utterance_id")), int(msg.get("segment_id"))
+        except (TypeError, ValueError):
+            raise LiveInputError("bad_message", "'utterance_id' and 'segment_id' must be numbers.") from None
+        label, text = msg.get("label"), msg.get("text")
+        if (label is not None and not isinstance(label, str)) or (text is not None and not isinstance(text, str)):
+            raise LiveInputError("bad_message", "'label' and 'text' must be strings or null.")
+        with self._lock:
+            try:
+                inp = self.agent.correction_input(uid, seg, label, text)
+            except InvalidAction as e:
+                raise LiveInputError("cannot_correct", str(e)) from e
+        c = inp.correction or {}
+        before, after = c.get("before"), c.get("after")
+        saved = None
+        if self.learning and after:
+            rec = self.tr.recognizers.get(self.tr.method) if self.tr.method else None
+            name = (rec.sign_name(after) if hasattr(rec, "sign_name") else None) or (normalize(text) if text else None)
+            saved = self.learning.record(before, after, self.tr.sign_frames.get(seg), name, save_clip=self.learn)
+        ack = {"type": "learned", "utterance_id": uid, "segment_id": seg, "before": before, "after": after,
+               "saved_clip": bool(saved), "learning": self.learning.stats() if self.learning else None}
+        return (None if before == after else inp), ack
+
+    def set_reply_mode(self, msg: dict) -> dict:
+        if "learn" in msg:
+            self.learn = bool(msg["learn"]) and self.learning is not None
+        if "reply_mode" in msg:
+            try:
+                self.agent.set_reply_mode(str(msg.get("reply_mode")))
+            except ValueError as e:
+                raise LiveInputError("bad_message", str(e)) from e
+        return {"type": "settings", "reply_mode": self.agent.reply_mode, "learn": self.learn}
 
     # ------------------------------------------------------------------ agent
     def respond(self, inp: UserInput) -> dict:

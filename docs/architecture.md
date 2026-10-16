@@ -120,18 +120,25 @@ own memory. It shares the live-stream limit.
 
 1. Frames go through the live pipeline above. At each `utterance_end` the session builds an agent input from the
    accepted and uncertain signs, or, when every sign was unreadable, an empty input that counts the misses. Typed
-   messages (`text`) and answers to a question (`choose`) are inputs too.
+   messages (`text`) and corrections (`correct`) are inputs too. Before the agent sees a sign, `PersonalLearning`
+   (`backend/app/services/learning.py`) re-scores its candidates from this signer's earlier fixes.
 2. Inputs are queued and answered one at a time by a worker task, so each turn sees the memory of the ones before.
    The page gets `agent_thinking` at once and `agent_reply` when the turn ends.
-3. The agent grades the input (`clear`, `partial`, `unclear`, `typed`, `confirmed`). An unclear input is answered
-   with a request to repeat, without the LLM. Otherwise the LLM runs a tool loop of at most
-   `ASL_CONVERSATION_MAX_STEPS` calls over `remember`, `lookup_signs`, `reply` and `ask_to_repeat` (the last
-   step only offers the two terminal tools). The prompt holds the remembered facts, the last 12 turns and the
-   number of questions asked in a row. Each call is validated like the composer's (accepted signs unchanged,
-   choices only from the recognizer's candidates, options only from the asked sign's candidates, at most two
-   questions in a row); a rejected call becomes an observation for the next step. Provider errors or no valid
-   answer fall back to `RuleResponder`.
-4. The reply's ASL gloss is turned into a sign plan (`backend/app/agent/signing.py`): vocabulary labels become
+3. The agent grades the input (`clear`, `partial`, `unclear`, `typed`, `confirmed`). An unclear input gets a
+   `missed` hint, without the LLM, that is not a turn of the conversation. Otherwise the LLM runs a tool loop of
+   at most `ASL_CONVERSATION_MAX_STEPS` calls over `remember`, `lookup_signs` and `reply` (the last step only
+   offers `reply`). It never asks what a sign was: it answers its best reading, and each word of that reading
+   carries the recognizer's alternatives for the page's tap-to-fix. The prompt holds the remembered facts, the
+   last 12 turns and the signer's earlier corrections. Each call is validated like the composer's (accepted signs
+   unchanged, choices only from the recognizer's candidates); a rejected call becomes an observation for the next
+   step. Provider errors or no valid answer fall back to `RuleResponder`, which takes each sign's top candidate.
+4. A `correct` message (`utterance_id`, `segment_id`, and a `label` from the alternatives, a typed `text`, or
+   neither to remove the word) rebuilds that utterance with the fix as a confirmed sign and runs it as a
+   correction turn, so the agent re-answers. The session acknowledges it with `learned`, records the fix in
+   `data/personal/adaptation.json`, and, with learning on, saves the sign's Holistic frames (kept per segment by
+   the live translator) as a float16 training clip in `data/personal/train/` listed in `train.csv`, the format
+   `scripts/extract_sign_clips.py` writes. `scripts/train_sign_model.py` adds those clips to its training data.
+5. The reply's ASL gloss is turned into a sign plan (`backend/app/agent/signing.py`): vocabulary labels become
    signs (animated from `<data_dir>/sign_refs/<LABEL>.json` when present, from `scripts/export_sign_refs.py`),
    everything else is fingerspelled.
 

@@ -243,8 +243,9 @@ async def live(ws: WebSocket):
 async def conversation(ws: WebSocket):
     """A signed conversation with the agent. Accepts everything /api/live accepts, plus JSON
     {"type": "text", "text"} (typed instead of signed), {"type": "choose", "label": str | null} (answer to the
-    agent's clarification question) and {"type": "settings", "reply_mode": "asl" | "words"}. Sends everything
-    /api/live sends except "sentence", plus agent_thinking, agent_reply and settings."""
+    agent's clarification question), {"type": "correct", "utterance_id", "segment_id", "label" | "text"} (fix a
+    word of what was understood) and {"type": "settings", "reply_mode": "asl" | "words", "learn": bool}. Sends
+    everything /api/live sends except "sentence", plus agent_thinking, agent_reply, learned and settings."""
     if not _origin_allowed(ws):
         await ws.close(code=1008, reason="origin not allowed")
         return
@@ -304,6 +305,11 @@ async def conversation(ws: WebSocket):
                         await enqueue([conv.text_input(msg)])
                     elif kind == "choose":
                         await enqueue([await run_in_threadpool(conv.choice_input, msg)])
+                    elif kind == "correct":
+                        inp, ack = await run_in_threadpool(conv.correction, msg)
+                        await send(ack)
+                        if inp is not None:
+                            await enqueue([inp])
                     elif kind == "settings":
                         await send(conv.set_reply_mode(msg))
                     else:
