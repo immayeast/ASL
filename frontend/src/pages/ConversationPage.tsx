@@ -45,16 +45,17 @@ function Words({ turn, fixing, onPick, dark = true }: { turn: YouTurn; fixing: F
 }
 
 /** Alternatives for the word being fixed, plus typing it in or removing it. */
-function FixBar({ word, onFix, onType, onClose }: { word: UnderstoodWord; onFix: (fix: { label: string; english: string } | null) => void; onType: () => void; onClose: () => void }) {
+function FixBar({ word, onFix, onType, onSpell, onClose }: { word: UnderstoodWord; onFix: (fix: { label: string; english: string } | null) => void; onType: () => void; onSpell?: () => void; onClose: () => void }) {
   const alts = (word.alternatives ?? []).filter((a) => a.label !== word.label)
   return (
     <div role="group" aria-label={`Fix “${word.english ?? 'left out sign'}”`} className="flex max-w-[min(94%,44rem)] flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/55 px-3 py-2 backdrop-blur-md">
-      <span className="text-sm opacity-75">{alts.length ? 'Did you sign' : 'What did you sign?'}</span>
+      <span className="text-sm opacity-75">{alts.length ? 'It was' : 'Fix it'}</span>
       {alts.map((a) => (
         <button key={a.label} type="button" onClick={() => onFix(a)} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">
           {a.english}
         </button>
       ))}
+      {onSpell && <button type="button" onClick={onSpell} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Spell it</button>}
       <button type="button" onClick={onType} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Type it</button>
       {word.label !== null && (
         <button type="button" onClick={() => onFix(null)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Remove</button>
@@ -63,6 +64,31 @@ function FixBar({ word, onFix, onType, onClose }: { word: UnderstoodWord; onFix:
     </div>
   )
 }
+
+/** Other readings of what you signed; tap one and the agent answers that instead. */
+function Readings({ readings, onPick, dark = true }: { readings?: string[]; onPick?: (index: number) => void; dark?: boolean }) {
+  if (!readings?.length) return null
+  return (
+    <span role="group" aria-label="Other readings" className="flex flex-wrap items-center justify-center gap-1.5 text-sm">
+      <span className="opacity-60">or</span>
+      {readings.map((r, i) => (
+        <button
+          key={r}
+          type="button"
+          disabled={!onPick}
+          onClick={() => onPick?.(i)}
+          className={`rounded-full px-3 py-1 ${dark ? 'bg-white/15 hover:bg-white/25' : 'bg-black/10 hover:bg-black/20'} disabled:cursor-default`}
+        >
+          {r}
+        </button>
+      ))}
+    </span>
+  )
+}
+
+const FACE_LABEL = { raised: 'eyebrows up: yes/no question', lowered: 'eyebrows down: wh-question' } as const
+
+const HOW_LABEL = { signed: 'signed', typed: 'typed', picked: 'tapped', spelled: 'fingerspelled' } as const
 
 const TOOL_LABEL: Record<string, string> = {
   remember: 'remembered',
@@ -87,7 +113,7 @@ function HowItDecided({ reply }: { reply: AgentReply }) {
   )
 }
 
-function Chat({ turns, onClear, fixing, onPick }: { turns: ChatTurn[]; onClear: () => void; fixing: FixTarget | null; onPick: (t: FixTarget) => void }) {
+function Chat({ turns, onClear, fixing, onPick, onReading }: { turns: ChatTurn[]; onClear: () => void; fixing: FixTarget | null; onPick: (t: FixTarget) => void; onReading?: (utteranceId: number, index: number) => void }) {
   const end = useRef<HTMLLIElement | null>(null)
   useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [turns.length])
   if (turns.length === 0) return <p className="text-sm opacity-70">Your conversation will appear here.</p>
@@ -100,7 +126,13 @@ function Chat({ turns, onClear, fixing, onPick }: { turns: ChatTurn[]; onClear: 
               <p className="inline-block rounded-2xl rounded-br-md bg-teal-500/90 px-3.5 py-2 text-sm text-black">
                 {t.how === 'signed' && t.words?.length ? <Words turn={t} fixing={fixing} onPick={onPick} dark={false} /> : t.text}
               </p>
-              <p className="text-[11px] opacity-60">{t.how === 'typed' ? 'typed' : t.words?.some(unsure) ? 'signed, tap a word to fix it' : 'signed'}</p>
+              {t.utteranceId !== undefined && (
+                <Readings readings={t.readings} onPick={onReading ? (i) => onReading(t.utteranceId as number, i) : undefined} />
+              )}
+              <p className="text-[11px] opacity-60">
+                {t.how === 'signed' && t.words?.some(unsure) ? 'signed, tap a word to fix it' : HOW_LABEL[t.how]}
+                {t.face && ` · ${FACE_LABEL[t.face.eyebrows]}`}
+              </p>
             </li>
           ) : (
             <li key={t.id} className="mr-8 space-y-1">
@@ -185,7 +217,7 @@ export function ConversationPage() {
   const [fixing, setFixing] = useState<FixTarget | null>(null)
   const [typingFix, setTypingFix] = useState(false)
   const c = useConversation({ speak: speech.speak, voice: voice && speech.supported })
-  const { state, conv, attachVideo, stop } = c
+  const { state, conv, attachVideo, stop, stopSpelling } = c
   const [video, setVideo] = useState<HTMLVideoElement | null>(null)
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -217,17 +249,27 @@ export function ConversationPage() {
   }
   const top = state.partial?.candidates[0]
   const thinking = conv.thinking > 0
+  const spelling = conv.spelling
+  const spellFix = () => {
+    if (fixing && c.startSpelling(fixing)) setFixing(null)
+  }
+  const toggleSpell = () => (spelling ? c.stopSpelling() : c.startSpelling())
+  const lastAgentRecent = !!lastAgent && recent(agentTurns[agentTurns.length - 1])
 
   useEffect(() => {
     if (!on) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !typing && stop()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || typing) return
+      if (spelling) stopSpelling(true)
+      else stop()
+    }
     window.addEventListener('keydown', onKey)
     document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = ''
     }
-  }, [on, stop, typing])
+  }, [on, stop, typing, spelling, stopSpelling])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -336,19 +378,44 @@ export function ConversationPage() {
               <p className="max-w-[min(92%,40rem)] rounded-2xl bg-black/40 px-4 py-1.5 text-base backdrop-blur-md">
                 <span className="opacity-60">You: </span>
                 {lastYou.how === 'signed' ? <Words turn={lastYou} fixing={fixing} onPick={pick} /> : lastYou.text}
+                {lastYou.face && (
+                  <span title={FACE_LABEL[lastYou.face.eyebrows]} className="ml-2 rounded-full bg-white/20 px-2 py-0.5 text-xs">
+                    ? {lastYou.face.eyebrows === 'raised' ? 'brows up' : 'brows down'}
+                  </span>
+                )}
               </p>
             )}
-            {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onClose={() => setFixing(null)} />}
+            {lastYou && lastYou.utteranceId !== undefined && !fixing && !thinking && recent(lastYou) && (
+              <Readings readings={lastYou.readings} onPick={(i) => c.pickReading(lastYou.utteranceId as number, i)} />
+            )}
+            {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onSpell={conv.canSpell ? spellFix : undefined} onClose={() => setFixing(null)} />}
+            {spelling && (
+              <div role="status" className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/60 px-4 py-2 backdrop-blur-md">
+                <span className="text-sm opacity-75">{spelling.target ? 'Spell the word' : 'Spelling'}</span>
+                <span className="min-w-[4ch] font-mono text-xl tracking-[0.3em]">{spelling.text.toUpperCase() || '…'}</span>
+                <button type="button" onClick={() => c.stopSpelling()} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">Done</button>
+                <button type="button" onClick={() => c.stopSpelling(true)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Cancel</button>
+              </div>
+            )}
             {thinking ? (
               <p className="rounded-2xl bg-black/55 px-5 py-2.5 text-base opacity-80 backdrop-blur-md">
                 ASL Bridge is thinking<span className="animate-pulse">…</span>
               </p>
             ) : (
-              lastAgent && recent(agentTurns[agentTurns.length - 1]) && (
+              lastAgent && lastAgentRecent && (
                 <p aria-live="polite" className="max-w-[min(92%,48rem)] rounded-2xl bg-white/90 px-6 py-3 text-center text-xl font-medium leading-snug text-ink shadow-xl sm:text-2xl">
                   {lastAgent.text}
                 </p>
               )
+            )}
+            {!thinking && !spelling && lastAgentRecent && !!lastAgent?.suggestions?.length && (
+              <div role="group" aria-label="Quick replies" className="flex flex-wrap justify-center gap-2">
+                {lastAgent.suggestions.map((s) => (
+                  <button key={s} type="button" onClick={() => c.sendText(s, 'picked')} className="rounded-full bg-black/50 px-4 py-1.5 text-sm backdrop-blur-md hover:bg-black/70">
+                    {s}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -378,6 +445,14 @@ export function ConversationPage() {
               {voice ? '🔊' : '🔇'}
             </RoundButton>
             <RoundButton label="Type instead" onClick={() => { setTyping((v) => !v); setTypingFix(false) }} pressed={typing && !typingFix}>⌨</RoundButton>
+            <RoundButton
+              label={conv.canSpell ? (spelling ? 'Done spelling' : 'Fingerspell') : 'Fingerspelling needs its model (scripts/train_fingerspelling.py)'}
+              onClick={toggleSpell}
+              disabled={!conv.canSpell || state.status !== 'live'}
+              pressed={!!spelling}
+            >
+              <span className="text-sm font-bold">ABC</span>
+            </RoundButton>
             <RoundButton label="Done signing" onClick={c.endSentence} disabled={state.status !== 'live'}>↵</RoundButton>
             <RoundButton label="Conversation" onClick={() => setShowChat((v) => !v)} pressed={showChat}>☰</RoundButton>
             <RoundButton label="End call" onClick={stop} tone="end">
@@ -390,7 +465,7 @@ export function ConversationPage() {
           {showChat && (
             <aside aria-label="Conversation history" className="absolute bottom-28 left-4 top-20 w-[min(90%,22rem)] overflow-y-auto rounded-2xl bg-black/75 p-4 backdrop-blur-md sm:left-6">
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide opacity-80">Conversation</h2>
-              <Chat turns={conv.turns} onClear={c.clear} fixing={fixing} onPick={pick} />
+              <Chat turns={conv.turns} onClear={c.clear} fixing={fixing} onPick={pick} onReading={c.pickReading} />
             </aside>
           )}
         </div>

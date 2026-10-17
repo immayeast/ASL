@@ -10,8 +10,11 @@ from __future__ import annotations
 import threading
 from collections import defaultdict
 
+import numpy as np
+
 from ..agent.conversation import AgentReply, ConversationAgent, InvalidAction, UserInput
 from ..agent.signing import SignLibrary, normalize, plan_signs
+from ..vision.fingerspell import FingerspellReader
 from .learning import PersonalLearning
 from .live import LiveInputError, LiveOutput, LiveTranslator
 
@@ -20,7 +23,7 @@ MAX_TEXT_CHARS = 500
 
 class ConversationSession:
     def __init__(self, translator: LiveTranslator, agent: ConversationAgent, library: SignLibrary,
-                 learning: PersonalLearning | None = None):
+                 learning: PersonalLearning | None = None, speller: FingerspellReader | None = None):
         self.tr = translator
         self.agent = agent
         self.library = library
@@ -29,6 +32,9 @@ class ConversationSession:
         self._lock = threading.Lock()  # one agent turn at a time: turns share the conversation memory
         self._unrecognized: dict[int, int] = defaultdict(int)
         self._typed_id = 0
+        self.speller = speller
+        self._spell_target: dict | None = None  # the word a spelling replaces: {utterance_id, segment_id}
+        self._spell_read = 0  # frames already decoded for the live "spelling" preview
         translator.keep_low_confidence = True
 
     @property
@@ -44,7 +50,8 @@ class ConversationSession:
         msg["notes"] = [n.replace("Captions cover", "The agent understands") for n in msg["notes"]]
         msg.update(mode="conversation", agent=self.agent.name, reply_mode=self.agent.reply_mode,
                    sign_references=len(self.library.labels()), learn=self.learn,
-                   learning=self.learning.stats() if self.learning else None)
+                   learning=self.learning.stats() if self.learning else None,
+                   spell=bool(self.speller and self.speller.available))
         return msg
 
     def reply_message(self, reply: AgentReply) -> dict:
@@ -68,19 +75,21 @@ class ConversationSession:
                 missed = self._unrecognized.pop(uid, 0)
                 if uid in ready:
                     signs = [self.learning.adjust(x) for x in ready[uid]] if self.learning else ready[uid]
-                    inputs.append(UserInput(uid, "signs", signs, unrecognized=missed))
+                    inputs.append(UserInput(uid, "signs", signs, unrecognized=missed, face=m.get("face")))
                 elif missed:
                     inputs.append(UserInput(uid, "signs", [], unrecognized=missed))
         return inputs
 
-    def text_input(self, msg: dict) -> UserInput:
+    def text_input(self, msg: dict, how: str | None = None) -> UserInput:
         text = str(msg.get("text") or "").strip()
         if not text:
             raise LiveInputError("bad_message", "Typed messages need some text.")
         if len(text) > MAX_TEXT_CHARS:
             raise LiveInputError("bad_message", f"Typed messages are limited to {MAX_TEXT_CHARS} characters.")
         self._typed_id += 1
-        return UserInput(-self._typed_id, "text", text=text)  # negative ids never collide with signed utterances
+        how = how or ("picked" if msg.get("how") == "picked" else "typed")  # picked: one of the agent's suggestions
+        # negative ids never collide with signed utterances
+        return UserInput(-self._typed_id, "text", text=text, how=how)
 
     def choice_input(self, msg: dict) -> UserInput:
         label = msg.get("label")
@@ -119,6 +128,70 @@ class ConversationSession:
         ack = {"type": "learned", "utterance_id": uid, "segment_id": seg, "before": before, "after": after,
                "saved_clip": bool(saved), "learning": self.learning.stats() if self.learning else None}
         return (None if before == after else inp), ack
+
+    def reading(self, msg: dict) -> tuple[UserInput, list[dict]]:
+        """The signer tapped another reading of what they signed: {"type": "reading", "utterance_id", "index"}.
+        Learns from every sign it changes, and returns the re-answer turn and one acknowledgement per changed sign."""
+        try:
+            uid, index = int(msg.get("utterance_id")), int(msg.get("index"))
+        except (TypeError, ValueError):
+            raise LiveInputError("bad_message", "'utterance_id' and 'index' must be numbers.") from None
+        with self._lock:
+            try:
+                inp = self.agent.reading_input(uid, index)
+            except InvalidAction as e:
+                raise LiveInputError("cannot_correct", str(e)) from e
+        acks = []
+        for c in (inp.correction or {}).get("changes", []):
+            seg, before, after = c["segment_id"], c["before"], c["after"]
+            saved = None
+            if self.learning and after:
+                rec = self.tr.recognizers.get(self.tr.method) if self.tr.method else None
+                name = rec.sign_name(after) if hasattr(rec, "sign_name") else None
+                saved = self.learning.record(before, after, self.tr.sign_frames.get(seg), name, save_clip=self.learn)
+            acks.append({"type": "learned", "utterance_id": uid, "segment_id": seg, "before": before, "after": after,
+                         "saved_clip": bool(saved), "learning": self.learning.stats() if self.learning else None})
+        return inp, acks
+
+    # ------------------------------------------------------------------ fingerspelling
+    def spell(self, msg: dict) -> tuple[list[dict], UserInput | None]:
+        """{"type": "spell", "on": true, "utterance_id"?, "segment_id"?} starts reading fingerspelled letters (for a
+        name, or to replace one word of an earlier utterance); {"type": "spell", "on": false} reads what was spelled
+        and sends it on, {"type": "spell", "cancel": true} drops it. Returns messages for the page and the turn to run."""
+        if msg.get("on"):
+            if not (self.speller and self.speller.available):
+                raise LiveInputError("spell_unavailable", "Fingerspelling needs its model: run scripts/train_fingerspelling.py.")
+            target = None
+            if msg.get("utterance_id") is not None and msg.get("segment_id") is not None:
+                try:
+                    target = {"utterance_id": int(msg["utterance_id"]), "segment_id": int(msg["segment_id"])}
+                except (TypeError, ValueError):
+                    raise LiveInputError("bad_message", "'utterance_id' and 'segment_id' must be numbers.") from None
+            self.tr.spelling, self._spell_target, self._spell_read = [], target, 0
+            return [{"type": "spelling", "on": True, "text": "", "target": target}], None
+        frames, target = self.tr.spelling, self._spell_target
+        self.tr.spelling, self._spell_target = None, None
+        if frames is None:
+            return [], None
+        text, conf = self.speller.read(np.stack(frames)) if frames and not msg.get("cancel") else ("", 0.0)
+        word = " ".join(text.split())
+        done = {"type": "spelling", "on": False, "text": word, "confidence": round(conf, 3), "target": target}
+        if not word:
+            return [done], None
+        if target:
+            inp, ack = self.correction({"type": "correct", **target, "label": None, "text": word})
+            return [done, ack], inp
+        return [done], self.text_input({"text": word}, how="spelled")
+
+    def spelling_preview(self) -> dict | None:
+        """What has been spelled so far, every few frames while spelling."""
+        frames = self.tr.spelling
+        if frames is None or not self.speller or len(frames) - self._spell_read < 4:
+            return None
+        self._spell_read = len(frames)
+        text, conf = self.speller.read(np.stack(frames))
+        return {"type": "spelling", "on": True, "text": " ".join(text.split()), "confidence": round(conf, 3),
+                "target": self._spell_target}
 
     def set_reply_mode(self, msg: dict) -> dict:
         if "learn" in msg:

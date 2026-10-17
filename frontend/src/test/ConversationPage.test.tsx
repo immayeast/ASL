@@ -120,7 +120,7 @@ describe('conversation page', () => {
     // typing instead of signing
     await user.click(within(call).getByRole('button', { name: 'Type instead' }))
     await user.type(within(call).getByLabelText('Type a message'), 'my name is Sam{Enter}')
-    expect(ws.sentOfType('text')).toEqual([{ type: 'text', text: 'my name is Sam' }])
+    expect(ws.sentOfType('text')).toEqual([{ type: 'text', text: 'my name is Sam', how: 'typed' }])
 
     await user.click(within(call).getByRole('button', { name: 'Conversation' }))
     const chat = within(call).getByRole('list', { name: 'Conversation' })
@@ -133,5 +133,50 @@ describe('conversation page', () => {
     expect(ws.sentOfType('stop')).toHaveLength(1)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Last conversation' })).toBeInTheDocument()
+  })
+
+  it('offers other readings and quick replies, shows question brows, and fingerspells a name or a word', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(<ConversationPage />)
+    await user.click(screen.getByRole('button', { name: 'Start conversation' }))
+    const ws = FakeSocket.last!
+    ws.push({ type: 'ready', session_id: 's', method: 'sign_transformer', model_version: 'v', signs: [], composer: 'rule', notes: [], agent: 'llm:anthropic', mode: 'conversation', reply_mode: 'words', spell: true })
+    const call = screen.getByRole('dialog', { name: 'Conversation call' })
+
+    ws.push(reply({ utterance_id: 5, text: 'Down the hall on the left.', understood: 'Where is the bathroom?', confidence: 'partial',
+      words: [{ segment_id: 9, label: 'BATHROOM', english: 'Bathroom', source: 'chosen_from_context', status: 'uncertain', alternatives: [{ label: 'WATER', english: 'Water' }] }],
+      readings: ['Where is the water?'], suggestions: ['Thanks!', 'Is it far?'], face: { eyebrows: 'lowered', question: 'wh' } }))
+    expect(within(call).getByText('? brows down')).toBeInTheDocument()
+    await user.click(within(within(call).getByRole('group', { name: 'Other readings' })).getByRole('button', { name: 'Where is the water?' }))
+    expect(ws.sentOfType('reading')).toEqual([{ type: 'reading', utterance_id: 5, index: 0 }])
+    // spell the word of one sign instead of picking an alternative (then change your mind)
+    await user.click(within(call).getByRole('button', { name: 'Fix “Bathroom”' }))
+    await user.click(within(within(call).getByRole('group', { name: 'Fix “Bathroom”' })).getByRole('button', { name: 'Spell it' }))
+    expect(ws.sentOfType('spell')).toEqual([{ type: 'spell', on: true, utterance_id: 5, segment_id: 9 }])
+    ws.push({ type: 'spelling', on: true, text: '', target: { utterance_id: 5, segment_id: 9 } })
+    expect(within(call).getByText('Spell the word')).toBeInTheDocument()
+    await user.click(within(call).getByRole('button', { name: 'Cancel' }))
+    expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: false, cancel: true })
+    ws.push({ type: 'spelling', on: false, text: '', target: { utterance_id: 5, segment_id: 9 } })
+
+    await user.click(within(within(call).getByRole('group', { name: 'Quick replies' })).getByRole('button', { name: 'Is it far?' }))
+    expect(ws.sentOfType('text')).toEqual([{ type: 'text', text: 'Is it far?', how: 'picked' }])
+
+    // spell a name: letters show while reading, then it becomes your message
+    await user.click(within(call).getByRole('button', { name: 'Fingerspell' }))
+    expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: true })
+    ws.push({ type: 'spelling', on: true, text: 'sa', target: null })
+    expect(within(call).getByText('SA')).toBeInTheDocument()
+    await user.click(within(call).getByRole('button', { name: 'Done' }))
+    expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: false })
+    ws.push({ type: 'spelling', on: false, text: 'sam', confidence: 0.8, target: null })
+    expect(within(call).queryByText('SA')).toBeNull()
+
+
+    await user.click(within(call).getByRole('button', { name: 'Conversation' }))
+    const chat = within(call).getByRole('list', { name: 'Conversation' })
+    expect(within(chat).getByText('sam')).toBeInTheDocument()
+    expect(within(chat).getByText('fingerspelled')).toBeInTheDocument()
+    expect(within(chat).getByText(/eyebrows down: wh-question/)).toBeInTheDocument()
   })
 })

@@ -238,6 +238,8 @@ def test_conversation_socket_answers_signs_text_and_choices(app):
 
         ws.send_text(json.dumps({"type": "choose", "label": "HELLO"}))
         assert receive_until(ws, "error")[-1]["code"] == "no_question"
+        ws.send_text(json.dumps({"type": "reading", "utterance_id": reply["utterance_id"], "index": 0}))
+        assert receive_until(ws, "error")[-1]["code"] == "cannot_correct"  # HELLO was clear: no other readings
         ws.send_text(json.dumps({"type": "text", "text": ""}))
         assert receive_until(ws, "error")[-1]["code"] == "bad_message"
         ws.send_text(json.dumps({"type": "stop"}))
@@ -282,3 +284,104 @@ def test_llm_agent_asks_again_when_it_answers_in_text(vocab):
     r = ConversationAgent(vocab, p).turn(signs_input(HELLO))
     assert r.agent == "llm:fake" and r.text == "Hi there!" and r.steps[0]["error"]
     assert "calling the reply tool" in p.prompts[1]
+
+
+def test_llm_agent_offers_other_readings_and_suggestions_instead_of_asking(vocab):
+    hello_choices = [{"segment_id": 1, "label": "HELLO"}]
+    p = ScriptedProvider(
+        ("reply", {"understood": "Hello, I want water.", "choices": hello_choices + [{"segment_id": 2, "label": "WATER"}],
+                   "text": "Hi! Water coming up.", "asl_gloss": ["HELLO", "WATER"],
+                   "readings": [{"understood": "Hello, I want to eat.", "choices": hello_choices + [{"segment_id": 2, "label": "EAT"}]},
+                                {"understood": "Same as mine", "choices": hello_choices + [{"segment_id": 2, "label": "WATER"}]},
+                                {"understood": "Bad label", "choices": hello_choices + [{"segment_id": 2, "label": "SODA"}]}],
+                   "suggestions": ["Thanks!", "thanks!", "Cold, please"]}),
+        ("reply", {"understood": "Hello, I want to eat.", "choices": hello_choices + [{"segment_id": 2, "label": "EAT"}],
+                   "text": "Let's find you something to eat.", "asl_gloss": ["EAT"]}),
+    )
+    a = ConversationAgent(vocab, p)
+    r = a.turn(signs_input(HELLO, UNSURE, uid=7))
+    assert r.readings == ["Hello, I want to eat."]  # same-as-chosen and invalid readings are left out
+    assert r.suggestions == ["Thanks!", "Cold, please"]
+    with pytest.raises(InvalidAction):
+        a.reading_input(7, 3)
+    inp = a.reading_input(7, 0)
+    assert inp.kind == "correction" and [s.label for s in inp.signs] == ["HELLO", "EAT"]
+    assert inp.correction["changes"] == [{"segment_id": 2, "before": "WATER", "after": "EAT"}]
+    r2 = a.turn(inp)
+    assert "another reading" in p.prompts[-1] and r2.text.startswith("Let's") and a.memory.corrections == ["WATER -> EAT"]
+
+
+def test_the_prompt_forbids_confirming_and_explains_eyebrows(vocab):
+    p = ScriptedProvider(("reply", {"understood": "Where is the bathroom?", "choices": [{"segment_id": 5, "label": "BATHROOM"}],
+                                    "text": "Down the hall.", "asl_gloss": ["BATHROOM"]}))
+    a = ConversationAgent(vocab, p)
+    inp = signs_input(UtteranceSign(5, "accepted", "BATHROOM", "Bathroom", 0.9))
+    inp.face = {"eyebrows": "lowered", "question": "wh"}
+    a.turn(inp)
+    system = a._system()
+    assert "Never confirm or repeat back" in system and "raised eyebrows mark a yes/no question" in system
+    assert json.loads(p.prompts[0].split("\n")[3])["face"] == {"eyebrows": "lowered", "question": "wh"}
+
+
+def test_rule_agent_does_not_repeat_itself_or_echo_the_signer(vocab):
+    a = ConversationAgent(vocab)
+    first = a.turn(signs_input(HELLO, uid=1))
+    second = a.turn(signs_input(HELLO, uid=2))
+    assert first.text != second.text and "?" not in second.text
+    other = a.turn(signs_input(UNSURE, uid=3))
+    assert "I got" not in other.text and other.readings == ["Eat."]
+    assert [s.label for s in a.reading_input(3, 0).signs] == ["EAT"]
+
+
+class FakeSpeller:
+    available = True
+
+    def __init__(self):
+        self.frames = []
+
+    def read(self, frames):
+        self.frames.append(len(frames))
+        return ("sam", 0.8) if len(frames) else ("", 0.0)
+
+
+def test_conversation_socket_reads_fingerspelling_for_a_name_or_a_word(app):
+    speller = FakeSpeller()
+    with TestClient(app) as c:
+        app.state.service.fingerspell = speller
+        with c.websocket_connect("/api/conversation") as ws:
+            assert ws.receive_json()["spell"] is True
+            ws.receive_json()  # greeting
+            ws.send_text(json.dumps({"type": "spell", "on": True}))
+            assert receive_until(ws, "spelling")[-1] == {"type": "spelling", "on": True, "text": "", "target": None}
+            for t, fl in stream(["HELLO"], seed=2).frames[:40]:
+                ws.send_text(json.dumps(as_msg(t, fl)))
+            ws.send_text(json.dumps({"type": "spell", "on": False}))
+            got = receive_until(ws, "agent_reply")
+            done = [m for m in got if m["type"] == "spelling" and not m["on"]][0]
+            assert done["text"] == "sam" and not any(m["type"] == "sign" for m in got)  # spelled, not read as signs
+            assert any(m["type"] == "spelling" and m["on"] and m["text"] == "sam" for m in got)  # live preview
+            assert got[-1]["understood"] == "sam" and got[-1]["confidence"] == "typed"
+
+            # spell the word of one sign: it replaces that word
+            for t, fl in stream(["HELLO"], seed=3).frames:
+                ws.send_text(json.dumps(as_msg(t + 60_000, fl)))
+            ws.send_text(json.dumps({"type": "flush"}))
+            signed = receive_until(ws, "agent_reply")[-1]
+            seg = signed["words"][0]["segment_id"]
+            ws.send_text(json.dumps({"type": "spell", "on": True, "utterance_id": signed["utterance_id"], "segment_id": seg}))
+            receive_until(ws, "spelling")
+            for t, fl in stream(["HELLO"], seed=4).frames[:20]:
+                ws.send_text(json.dumps(as_msg(t + 120_000, fl)))
+            ws.send_text(json.dumps({"type": "spell", "on": False}))
+            got = receive_until(ws, "agent_reply")
+            learned = [m for m in got if m["type"] == "learned"][0]
+            assert learned["after"] == "SAM" and got[-1]["confidence"] == "confirmed"
+            assert got[-1]["words"][0]["english"] == "sam"
+
+
+def test_spelling_without_a_model_says_how_to_get_one(app):
+    with TestClient(app) as c, c.websocket_connect("/api/conversation") as ws:
+        assert ws.receive_json()["spell"] is False
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "spell", "on": True}))
+        assert receive_until(ws, "error")[-1]["code"] == "spell_unavailable"

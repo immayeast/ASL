@@ -33,6 +33,7 @@ from ..agent.composer import LLMComposer, RuleComposer, UtteranceSign
 from ..config import Settings
 from ..models.schemas import RecognitionResult
 from ..vision import media as M
+from ..vision.face_markers import BrowTracker, brow_measures
 from ..vision.features import InsufficientLandmarks
 from ..vision.landmarks import FACE_MODEL, HAND_MODEL, POSE_MODEL, _mp_image, model_path
 from ..vision.recognizer import Recognizer, RecognizerUnavailable, english_for
@@ -239,6 +240,11 @@ class LiveTranslator:
         self.stats = {"frames": 0, "frames_with_hands": 0, "signs": 0, "accepted": 0}
         # landmarks of recent signs (Holistic layout), so a sign the signer corrects can become a training clip
         self.sign_frames: dict[int, np.ndarray] = {}
+        # eyebrows during the utterance (raised: yes/no question, lowered: wh-question), against the signer's usual
+        self.brows = BrowTracker()
+        self._utterance_brows: list[tuple[float, float]] = []
+        # while the signer fingerspells, frames are collected here (Holistic layout) instead of read as signs
+        self.spelling: list[np.ndarray] | None = None
 
     # ------------------------------------------------------------------ status
     def _pick_method(self) -> str | None:
@@ -298,7 +304,15 @@ class LiveTranslator:
         self.stats["frames"] += 1
         if frame.landmarks.hands:
             self.stats["frames_with_hands"] += 1
-        events = self.segmenter.push(frame)
+        if self.spelling is not None:
+            from ..vision.sign_model import holistic_frame
+
+            if frame.landmarks.hands:
+                self.spelling.append(holistic_frame(frame.landmarks))
+                del self.spelling[:-600]
+            events = []
+        else:
+            events = self.segmenter.push(frame)
         tracking = {"type": "tracking", "t": frame.t_ms, "hands": len(frame.landmarks.hands), "state": self.segmenter.state,
                     "activity": round(frame.activity or 0.0, 2)}
         if with_points:  # let the page draw what the tracker sees (2D points, rounded)
@@ -324,9 +338,11 @@ class LiveTranslator:
             signs = [s for s in self._utterance if s.status in ("accepted", "uncertain")]
             if signs:
                 out.compose.append((self._utterance_id, signs))
+            face = self.brows.marker(self._utterance_brows)
             out.messages.append({"type": "utterance_end", "utterance_id": self._utterance_id, "signs": len(self._utterance),
-                                 "composing": bool(signs)})
+                                 "composing": bool(signs), "face": face})
             self._utterance = []
+            self._utterance_brows = []
             self._utterance_id += 1
 
     def _recognize(self, frames: list[StreamFrame], mirrored: bool) -> RecognitionResult | None:
@@ -349,6 +365,7 @@ class LiveTranslator:
         self.stats["signs"] += 1
         msg = {"type": "sign", "segment_id": ev.segment_id, "utterance_id": self._utterance_id, "start_ms": ev.start_ms,
                "end_ms": ev.end_ms, "end_reason": ev.reason, "method": self.method}
+        self._utterance_brows += [b for b in (brow_measures(f.landmarks.face) for f in ev.frames) if b is not None]
         if self.method is None:
             msg.update(status="no_recognizer", reason="no recognizer is available", label=None, english=None, score=None, candidates=[])
             return msg

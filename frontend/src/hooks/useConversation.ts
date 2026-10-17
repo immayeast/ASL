@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
-import type { AgentReply, ConversationMessage, LearnedMessage, ReplyMode, UnderstoodWord } from '../types/api'
+import type { AgentReply, ConversationMessage, LearnedMessage, ReplyMode, SpellingMessage, UnderstoodWord } from '../types/api'
 import { useLiveTranslation } from './useLiveTranslation'
 
 /** A signed conversation with the agent: the camera stream and sign captions come from
  * useLiveTranslation (on /api/conversation); this hook keeps the conversation itself.
  * The agent never stops to ask what a sign was: it answers its best reading, and the signer can tap
- * any word of their caption to fix it. Each fix is sent back so the agent re-answers and learns. */
+ * any word of their caption to fix it, or tap another reading the agent offers. Each fix is sent back so the agent
+ * re-answers and learns. Names and words it cannot read can be fingerspelled (Spell). */
 
 export type ChatTurn =
   | { id: string; who: 'agent'; at: number; reply: AgentReply }
-  | { id: string; who: 'you'; at: number; text: string; how: 'signed' | 'typed'; utteranceId?: number; words?: UnderstoodWord[] }
+  | {
+      id: string
+      who: 'you'
+      at: number
+      text: string
+      how: 'signed' | 'typed' | 'picked' | 'spelled'
+      utteranceId?: number
+      words?: UnderstoodWord[]
+      readings?: string[]
+      face?: AgentReply['face']
+    }
 
 export interface ConversationState {
   turns: ChatTurn[]
@@ -19,13 +30,15 @@ export interface ConversationState {
   agent: string | null
   hint: { text: string; at: number } | null // "didn't catch that" under the captions
   learned: (LearnedMessage & { at: number }) | null
+  canSpell: boolean // the fingerspelling reader is installed
+  spelling: SpellingMessage | null // letters being read right now
 }
 
-const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, hint: null, learned: null }
+const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, hint: null, learned: null, canSpell: false, spelling: null }
 
 type Action =
-  | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; reply_mode?: ReplyMode; learn?: boolean }; at: number }
-  | { type: 'you'; text: string; at: number }
+  | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; reply_mode?: ReplyMode; learn?: boolean; spell?: boolean }; at: number }
+  | { type: 'you'; text: string; at: number; how?: 'typed' | 'picked' }
   | { type: 'fix'; utteranceId: number; segmentId: number; english: string | null; label: string | null }
   | { type: 'mode'; mode: ReplyMode }
   | { type: 'learn'; on: boolean }
@@ -48,7 +61,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
     case 'learn':
       return { ...s, learn: a.on }
     case 'you':
-      return { ...s, hint: null, turns: [...s.turns, { id: nextId(), who: 'you', at: a.at, text: a.text, how: 'typed' }] }
+      return { ...s, hint: null, turns: [...s.turns, { id: nextId(), who: 'you', at: a.at, text: a.text, how: a.how ?? 'typed' }] }
     case 'fix': {
       // show the fix right away; the agent's re-answer follows
       const turns = s.turns.map((t) => {
@@ -64,13 +77,20 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
   const m = a.msg
   switch (m.type) {
     case 'ready':
-      return { ...s, agent: m.agent ?? null, thinking: 0 }
+      return { ...s, agent: m.agent ?? null, thinking: 0, canSpell: !!m.spell, spelling: null }
     case 'agent_thinking':
       return { ...s, thinking: s.thinking + 1 }
     case 'settings':
       return { ...s, replyMode: m.reply_mode, learn: m.learn ?? s.learn }
     case 'learned':
       return { ...s, learned: { ...m, at: a.at } }
+    case 'spelling': {
+      if (m.on) return { ...s, spelling: m }
+      // a spelled name or word without a target is your next message; one with a target fixes that word (the
+      // agent's re-answer updates the turn)
+      const turns = m.text && !m.target ? [...s.turns, { id: nextId(), who: 'you' as const, at: a.at, text: m.text, how: 'spelled' as const }] : s.turns
+      return { ...s, spelling: null, turns }
+    }
     case 'agent_reply': {
       const thinking = m.kind === 'greeting' ? s.thinking : Math.max(0, s.thinking - 1)
       if (m.kind === 'missed') return { ...s, thinking, hint: { text: m.text, at: a.at } }
@@ -78,7 +98,17 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
       if (m.kind !== 'greeting' && m.confidence !== 'typed') {
         // what the agent understood from your signs is your side of the chat; a correction updates that turn
         const mine = turns.findIndex((t) => t.who === 'you' && t.utteranceId === m.utterance_id)
-        const you: ChatTurn = { id: mine >= 0 ? turns[mine].id : nextId(), who: 'you', at: a.at, text: m.understood || sentence(m.words), how: 'signed', utteranceId: m.utterance_id, words: m.words }
+        const you: ChatTurn = {
+          id: mine >= 0 ? turns[mine].id : nextId(),
+          who: 'you',
+          at: a.at,
+          text: m.understood || sentence(m.words),
+          how: 'signed',
+          utteranceId: m.utterance_id,
+          words: m.words,
+          readings: m.readings ?? [],
+          face: m.face ?? null,
+        }
         if (mine >= 0) turns[mine] = you
         else turns.push(you)
       }
@@ -98,7 +128,7 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
   }, [speak, voice])
 
   const onAnyMessage = useCallback((msg: { type: string }, at: number) => {
-    if (!['ready', 'agent_thinking', 'agent_reply', 'settings', 'learned'].includes(msg.type)) return
+    if (!['ready', 'agent_thinking', 'agent_reply', 'settings', 'learned', 'spelling'].includes(msg.type)) return
     dispatch({ type: 'message', msg: msg as ConversationMessage, at })
     const { speak: say, voice: on } = voiceRef.current
     if (on && msg.type === 'agent_reply' && (msg as AgentReply).kind !== 'missed') say((msg as AgentReply).text)
@@ -134,14 +164,25 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
   )
 
   const sendText = useCallback(
-    (text: string) => {
+    (text: string, how: 'typed' | 'picked' = 'typed') => {
       const t = text.trim()
-      if (!t || !send({ type: 'text', text: t })) return false
-      dispatch({ type: 'you', text: t, at: Date.now() })
+      if (!t || !send({ type: 'text', text: t, how })) return false
+      dispatch({ type: 'you', text: t, at: Date.now(), how })
       return true
     },
     [send],
   )
+
+  /** Tap another reading of what you signed: the agent answers that one instead. */
+  const pickReading = useCallback((utteranceId: number, index: number) => send({ type: 'reading', utterance_id: utteranceId, index }), [send])
+
+  /** Fingerspell a name (no target) or the word of one sign; stop() reads it, cancel drops it. */
+  const startSpelling = useCallback(
+    (target?: { utteranceId: number; segmentId: number }) =>
+      send(target ? { type: 'spell', on: true, utterance_id: target.utteranceId, segment_id: target.segmentId } : { type: 'spell', on: true }),
+    [send],
+  )
+  const stopSpelling = useCallback((cancel = false) => send(cancel ? { type: 'spell', on: false, cancel: true } : { type: 'spell', on: false }), [send])
 
   /** Fix one word of what you signed: pick one of its alternatives, type what it was, or remove it (both null). */
   const correct = useCallback(
@@ -160,5 +201,5 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
     dispatch({ type: 'clear' })
   }, [clearLive])
 
-  return { ...live, conv, setReplyMode, setLearn, sendText, correct, clear }
+  return { ...live, conv, setReplyMode, setLearn, sendText, correct, pickReading, startSpelling, stopSpelling, clear }
 }

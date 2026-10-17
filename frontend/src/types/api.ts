@@ -251,6 +251,12 @@ export interface AgentReply {
   options: { label: string; english: string }[]
   steps: { tool: string; summary: string; error?: boolean }[]
   confidence: 'clear' | 'partial' | 'unclear' | 'typed' | 'confirmed' | null
+  /** other ways to read what was signed; tapping one sends {type: 'reading', utterance_id, index} */
+  readings?: string[]
+  /** short things the signer might say next; tapping one sends it as a message */
+  suggestions?: string[]
+  /** what the signer's eyebrows did: raised marks a yes/no question, lowered a wh-question */
+  face?: { eyebrows: 'raised' | 'lowered'; question: 'yes/no' | 'wh' } | null
   fallback_reason: string | null
   latency_ms: number | null
 }
@@ -260,6 +266,16 @@ export type ConversationMessage =
   | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' }
   | { type: 'settings'; reply_mode: ReplyMode; learn?: boolean }
   | LearnedMessage
+  | SpellingMessage
+
+/** Fingerspelling: on while letters are being read (text is the reading so far), then off with the result. */
+export interface SpellingMessage {
+  type: 'spelling'
+  on: boolean
+  text: string
+  confidence?: number
+  target: { utterance_id: number; segment_id: number } | null
+}
 
 /** Acknowledges a correction: what the word was read as, what the signer said it was, and whether its landmarks
  * were saved as a training clip. */

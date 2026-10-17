@@ -244,8 +244,10 @@ async def conversation(ws: WebSocket):
     """A signed conversation with the agent. Accepts everything /api/live accepts, plus JSON
     {"type": "text", "text"} (typed instead of signed), {"type": "choose", "label": str | null} (answer to the
     agent's clarification question), {"type": "correct", "utterance_id", "segment_id", "label" | "text"} (fix a
-    word of what was understood) and {"type": "settings", "reply_mode": "asl" | "words", "learn": bool}. Sends
-    everything /api/live sends except "sentence", plus agent_thinking, agent_reply, learned and settings."""
+    word of what was understood), {"type": "reading", "utterance_id", "index"} (pick another reading the agent
+    offered), {"type": "spell", "on": bool, "utterance_id"?, "segment_id"?} (fingerspell a name, or the word
+    of that sign) and {"type": "settings", "reply_mode": "asl" | "words", "learn": bool}. Sends
+    everything /api/live sends except "sentence", plus agent_thinking, agent_reply, learned, spelling and settings."""
     if not _origin_allowed(ws):
         await ws.close(code=1008, reason="origin not allowed")
         return
@@ -310,6 +312,19 @@ async def conversation(ws: WebSocket):
                         await send(ack)
                         if inp is not None:
                             await enqueue([inp])
+                    elif kind == "reading":
+                        inp, acks = await run_in_threadpool(conv.reading, msg)
+                        for ack in acks:
+                            await send(ack)
+                        await enqueue([inp])
+                    elif kind == "spell":
+                        if msg.get("on"):  # a sign in progress ends where the spelling starts
+                            out = await run_in_threadpool(conv.tr.flush)
+                        msgs, inp = await run_in_threadpool(conv.spell, msg)
+                        for x in msgs:
+                            await send(x)
+                        if inp is not None:
+                            await enqueue([inp])
                     elif kind == "settings":
                         await send(conv.set_reply_mode(msg))
                     else:
@@ -333,6 +348,8 @@ async def conversation(ws: WebSocket):
                 for x in out.messages:
                     await send(x)
                 await enqueue(conv.utterances(out))
+                if conv.tr.spelling is not None and (preview := await run_in_threadpool(conv.spelling_preview)):
+                    await send(preview)
     except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     finally:
