@@ -202,6 +202,13 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
 # and repetitions as part of a sign: open a sign as soon as a hand comes into view, keep more lead-in, and let a sign
 # pause a little longer before closing it. Tuned on real WLASL clips (evaluation/wlasl_eval.py) with the published
 # model: top-1 37% -> 46% (the whole-clip ceiling), one segment per single-sign clip 90% -> 98%.
+# A segment this long may be two signs signed without a pause; it is split where the hands slow down most when the
+# two halves are each read, as different signs, more confidently than the whole (SPLIT_GAIN times, and at least
+# SPLIT_MIN_SCORE). Tuned on WLASL clips joined without a pause (evaluation/wlasl_pairs.py): both signs of a pair
+# read 23% -> 36% of the time, while 90% of single clips stay one sign (97% without splitting).
+SPLIT_MIN_MS = 900.0
+SPLIT_GAIN = 1.3
+SPLIT_MIN_SCORE = 0.3
 TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=1000.0)
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
@@ -333,7 +340,8 @@ class LiveTranslator:
         elif ev.kind == "discarded":
             out.messages.append({"type": "sign_discarded", "segment_id": ev.segment_id, "reason": "too short to be a sign"})
         elif ev.kind == "closed":
-            out.messages.append(self._finish_sign(ev))
+            for part in self._split(ev):
+                out.messages.append(self._finish_sign(part))
         elif ev.kind == "utterance_end":
             signs = [s for s in self._utterance if s.status in ("accepted", "uncertain")]
             if signs:
@@ -355,6 +363,33 @@ class LiveTranslator:
         except (InsufficientLandmarks, RecognizerUnavailable) as e:
             log.info("live recognition skipped: %s", e)
             return None
+
+    def _split(self, ev: SegmentEvent) -> list[SegmentEvent]:
+        """One segment, or two when it holds two signs signed back to back (see SPLIT_MIN_MS)."""
+        frames = ev.frames
+        if self.method != "sign_transformer" or len(frames) < 10 or frames[-1].t_ms - frames[0].t_ms < SPLIT_MIN_MS:
+            return [ev]
+        whole = self._recognize(frames, mirrored=False)
+        if whole is None or not whole.candidate_signs:
+            return [ev]
+        n = len(frames)
+        act = np.array([f.activity or 0.0 for f in frames])
+        lo, hi = int(n * 0.3), int(n * 0.7)
+        cuts = {int(n * 0.4), int(n * 0.5), int(n * 0.6), lo + int(np.argmin(act[lo:hi]))}
+        best = None
+        for c in sorted(cuts):
+            left, right = self._recognize(frames[:c], mirrored=False), self._recognize(frames[c:], mirrored=False)
+            if not (left and right and left.candidate_signs and right.candidate_signs):
+                continue
+            a, b = left.candidate_signs[0], right.candidate_signs[0]
+            score = min(a.score, b.score)
+            if a.label != b.label and (best is None or score > best[0]):
+                best = (score, c)
+        if best is None or best[0] <= max(whole.candidate_signs[0].score * SPLIT_GAIN, SPLIT_MIN_SCORE):
+            return [ev]
+        c = best[1]
+        return [SegmentEvent("closed", ev.segment_id, frames[:c], "split"),
+                SegmentEvent("closed", self.segmenter.new_id(), frames[c:], ev.reason)]
 
     def _cands(self, res: RecognitionResult, n: int) -> list[dict]:
         return [{"label": c.label, "english": c.english or english_for(self.vocab, c.label) or c.label, "score": round(c.score, 4)}

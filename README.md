@@ -194,10 +194,21 @@ conversation agent instead of the sentence composer.
   recognizer's own candidates); a rejected call is fed back so it can correct itself. The chat panel shows what it did.
 - **It infers unclear signs from context.** For each sign it gets the recognizer's top five guesses with
   probabilities, including low-confidence ones, and picks the one that makes sense in the conversation.
-- **It answers instead of asking.** For an uncertain sign the agent goes with its best reading and answers. Your
-  caption shows what it understood, with guessed words underlined; tap any word to see the recognizer's other
-  readings, pick the right one, type what it was, or remove it. The agent then re-answers. If nothing in an
-  utterance was readable, a short hint says so (without calling the LLM), and after two in a row it suggests typing.
+- **It answers instead of asking.** For an uncertain sign the agent goes with its best reading and answers, without
+  repeating it back or asking what you meant. Your caption shows what it understood, with guessed words underlined;
+  tap any word to see the recognizer's other readings, pick the right one, spell it, type what it was, or remove it.
+  When the signs could mean clearly different things, up to two other readings of the whole utterance appear under
+  your caption: tap one and the agent answers that instead. Under its answer are a few quick replies you can tap
+  instead of signing. If nothing in an utterance was readable, a short hint says so (without calling the LLM), and
+  after two in a row it suggests typing.
+- **It reads your eyebrows.** Raised eyebrows mark a yes/no question and lowered, drawn-together eyebrows a
+  who/what/where/why/how question, often with no question sign. Each utterance's eyebrows are compared with your
+  usual ones during the call, and the agent reads a marked utterance as that kind of question (your caption shows
+  "brows up" or "brows down").
+- **Fingerspelling.** The **ABC** button reads fingerspelled letters (a name, or a word the model does not know)
+  with the fingerspelling reader, showing the letters as it reads them; **Done** sends them as your message.
+  **Spell it** on a word you are fixing replaces that word with the spelled one. It needs the reader trained first
+  (see Fingerspelling above).
 - **It learns from your fixes.** Each fix counts right away: later signs that look like one it misread before lean
   towards what you meant. With **Learn from my corrections** on (the default), the fixed sign's landmarks (hand,
   body and face points, never video) are also saved to `backend/data/personal/` as a training clip for the next
@@ -234,7 +245,10 @@ signs are turned into one English sentence: by the LLM when one is configured, o
 - The LLM only phrases the sentence. It may pick one of the recognizer's own candidates for an uncertain sign, but
   it cannot change an accepted sign or add a sign; invalid answers fall back to word by word. It receives labels and
   scores only.
-- Leave a short pause (about half a second) between signs. Fluent signing without pauses is not segmented reliably.
+- A short pause or hold between signs helps. Without one, a long segment is split in two where the hands slow down
+  most, when the two halves read as different signs more confidently than the whole; on WLASL clips joined with no
+  pause this reads both signs 36% of the time instead of 23% (`evaluation/wlasl_pairs.py`). Fluent signing is
+  still not segmented reliably.
 - It still recognizes only the trained vocabulary, one sign at a time. Without a trained classifier only I LOVE YOU
   is recognized; train one on the Teach page first.
 

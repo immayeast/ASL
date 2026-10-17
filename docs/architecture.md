@@ -102,7 +102,10 @@ connection, limited by `ASL_LIVE_MAX_SESSIONS`.
    `tracking` message, which the page uses for flow control (at most two frames in flight) and to draw the hands.
 2. `StreamSegmenter` (`backend/app/vision/streaming.py`) measures hand activity (smoothed wrist travel plus
    handshape change, in palm lengths per second). A sign opens when activity stays high, and closes on a short
-   hold, when the hands leave the frame, or at a length cap. A longer pause ends the utterance.
+   hold, when the hands leave the frame, or at a length cap. A longer pause ends the utterance. A closed segment
+   longer than 0.9 s is tried as two signs (cut at its slowest point or at 40/50/60%); it is split when both halves
+   read as different signs with at least 1.3 times the whole's confidence (`LiveTranslator._split`). Face landmarks
+   during the utterance give its eyebrow marker (`app/vision/face_markers.py`), sent with `utterance_end`.
 3. During a sign, the classifier runs on the frames so far every 0.45 s (`partial`). When it closes, the sign's
    frames are put on a uniform 30 fps timeline and recognized like an upload. If the result misses the bar, a
    mirrored pass runs once (left-hand-dominant signers). `judge()` applies the policy thresholds and the caption is
@@ -139,7 +142,17 @@ own memory. It shares the live-stream limit.
    `data/personal/adaptation.json`, and, with learning on, saves the sign's Holistic frames (kept per segment by
    the live translator) as a float16 training clip in `data/personal/train/` listed in `train.csv`, the format
    `scripts/extract_sign_clips.py` writes. `scripts/train_sign_model.py` adds those clips to its training data.
-5. The reply's ASL gloss is turned into a sign plan (`backend/app/agent/signing.py`): vocabulary labels become
+5. The `reply` call may also give up to two other `readings` of the utterance (each with its own choices,
+   validated the same way; invalid ones are dropped) and up to three `suggestions` (quick replies). A `reading`
+   message (`utterance_id`, `index`) turns the picked reading into a correction turn, learning from every sign it
+   changes. A `text` message with `how: "picked"` is a tapped suggestion. The utterance's eyebrow marker goes to
+   the LLM as `face`, and the prompt reads raised brows as a yes/no question and lowered ones as a wh-question.
+6. `spell` (`on: true`, optionally with `utterance_id` and `segment_id`) makes the translator collect Holistic
+   frames instead of segmenting signs; every few frames the session sends a `spelling` preview read by
+   `FingerspellReader` (`backend/app/vision/fingerspell.py`, a CTC model from `scripts/train_fingerspelling.py`).
+   `spell` with `on: false` reads the letters and sends them on as a spelled message, or, with a target, as a typed
+   correction of that word; `cancel: true` drops them.
+7. The reply's ASL gloss is turned into a sign plan (`backend/app/agent/signing.py`): vocabulary labels become
    signs (animated from `<data_dir>/sign_refs/<LABEL>.json` when present, from `scripts/export_sign_refs.py`),
    everything else is fingerspelled.
 

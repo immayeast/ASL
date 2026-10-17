@@ -40,8 +40,15 @@
 
 ## Live translation
 
-- Sign boundaries come from movement and pauses, not from a model of signing. Signs need a short pause or hold
-  between them; in fluent signing without pauses, the length cap cuts windows that can straddle two signs.
+- Sign boundaries come from movement and pauses, not from a model of signing. A long segment is split in two at its
+  slowest point when the halves read as two different signs more confidently than the whole, which catches some
+  back-to-back signs (both signs of a joined WLASL pair: 36%, against 74% for a sign on its own) but also splits
+  about one single sign in ten. Signs with a short pause or hold between them are still read best.
+- Eyebrow questions (raised: yes/no, lowered: wh-) are measured against the signer's usual brows in the same call,
+  from face landmarks only while the hands are up. The thresholds were set on synthetic faces, not on Deaf signers;
+  surprise or concentration can look like a question.
+- The fingerspelling reader is trained on Kaggle's phone-camera landmarks at 30 frames per second; the app sends
+  about 12, so fast spelling loses letters. Its validation error rate (CER) is printed by the trainer.
   Transition movements between signs are part of each live segment, so a classifier trained only on tightly trimmed
   clips can do worse live than on uploads. Training on the Teach page records the same kind of movement and avoids
   most of that gap.

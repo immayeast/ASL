@@ -134,6 +134,11 @@ class StreamSegmenter:
         return best
 
     # ------------------------------------------------------------------ main step
+    def new_id(self) -> int:
+        """A fresh segment id (also used when one segment turns out to hold two signs)."""
+        self._next_id += 1
+        return self._next_id - 1
+
     def push(self, frame: StreamFrame) -> list[SegmentEvent]:
         c = self.cfg
         t = frame.t_ms
@@ -213,8 +218,7 @@ class StreamSegmenter:
         self.state = "signing"
         self._still_since = None
         self._active_since = None
-        self._seg_id = self._next_id
-        self._next_id += 1
+        self._seg_id = self.new_id()
         self._last_partial_t = self._cur[-1].t_ms if self._cur else 0.0
         events.append(SegmentEvent("opened", self._seg_id, list(self._cur)))
 

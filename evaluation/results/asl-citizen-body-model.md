@@ -44,3 +44,19 @@ Two later changes to how a live sign is scored, same clips:
 | + lighter prior on uncommon signs for a trained model (0.3 instead of 0.1) | 74% | 86% |
 
 With the lighter prior, everyday signs stay at 76% top-1 and the rest rise from 61% to 72%.
+
+### Back-to-back signs
+
+In conversation the hands often go straight from one sign to the next. `evaluation/wlasl_pairs.py` joins 150 pairs
+of these WLASL clips with no pause (frames without hands at the join are cut) and streams them through the live
+path. A long segment is now tried as two signs and split when both halves read as different signs with at least
+1.3 times the whole's confidence (and 0.3 each):
+
+| Live, our model | Both signs, in order, top-1 | Both, top-3 | Each sign, top-1 | Single clips: top-1 / kept as one sign |
+|---|---|---|---|---|
+| No splitting | 23% | 36% | 45% | 74% / 97% |
+| Split when the halves read better (as shipped) | 36% | 50% | 56% | 75% / 90% |
+| Split whenever the halves read better (gain 1.0) | 38% | 56% | 61% | 75% / 80% |
+
+The looser setting reads more pairs but splits one single sign in five, which adds a wrong word; the shipped setting
+splits one in ten.
