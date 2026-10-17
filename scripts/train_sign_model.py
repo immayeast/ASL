@@ -114,7 +114,8 @@ def main(argv=None) -> int:
     from torch.nn import functional as F
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--clips", type=Path, default=Path("data/sign_clips"))
+    ap.add_argument("--clips", type=Path, nargs="+", default=[Path("data/sign_clips")],
+                    help="one or more clip folders from scripts/extract_sign_clips.py (e.g. ASL Citizen and asl-signs)")
     ap.add_argument("--arch", choices=("body", "published"), default="body")
     ap.add_argument("--teacher", type=Path, default=BACKEND / "assets" / "sign_model" / M.MODEL_FILE,
                     help="the published model (TFLite)")
@@ -122,7 +123,7 @@ def main(argv=None) -> int:
     ap.add_argument("--personal", default=str(BACKEND / "data" / "personal"),
                     help="folder of clips saved from your corrections in the app ('none' to leave them out)")
     ap.add_argument("--personal-weight", type=float, default=3.0, help="how much more often a personal clip is drawn")
-    ap.add_argument("--epochs", type=int, default=0, help="default: 80 for body, 40 for published")
+    ap.add_argument("--epochs", type=int, default=0, help="default: 80 for body, 40 for published; fewer for sets over 10,000 clips")
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=0.0, help="default: 1e-3 for body, 2e-4 for published")
     ap.add_argument("--min-clips", type=int, default=4, help="training clips a sign needs to get a class")
@@ -143,9 +144,9 @@ def main(argv=None) -> int:
         raise SystemExit(f"{args.teacher} not found. Install the published model first: "
                          "python scripts/download_sign_model.py --file asl_fp32.tflite --signs signs.json")
 
-    train, val, test = (load_split(args.clips, s) for s in ("train", "val", "test"))
+    train, val, test = ([r for root in args.clips for r in load_split(root, s)] for s in ("train", "val", "test"))
     if not train:
-        raise SystemExit(f"No training clips in {args.clips}. Run scripts/extract_sign_clips.py first.")
+        raise SystemExit(f"No training clips in {' '.join(map(str, args.clips))}. Run scripts/extract_sign_clips.py first.")
     if args.personal != "none":
         known = {norm(s): s for s in {r[1] for r in train} | set(M.SIGNS)}
         mine = [(c, known.get(norm(s), norm(s)), "me") for c, s, _ in load_split(Path(args.personal), "train")]
@@ -168,6 +169,9 @@ def main(argv=None) -> int:
     if few:
         print(f"Left out, fewer than {args.min_clips} training clips: {' '.join(few)}")
 
+    if not args.epochs and len(train) > 10_000:  # big sets (asl-signs): about as many training steps, not 10x more
+        epochs = max(12, round(epochs * 10_000 / len(train)))
+        print(f"{epochs} epochs over {len(train)} clips (--epochs to change)")
     teacher = from_tflite(args.teacher).to(device).eval()
     if body:
         student = SignTransformer(num_classes=len(signs), hidden=256, layers=4, heads=4, ff=512, dropout=0.3,

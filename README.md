@@ -106,6 +106,14 @@ backend/.venv/bin/python scripts/extract_sign_clips.py --asl-citizen ~/datasets/
 backend/.venv/bin/python scripts/train_sign_model.py                                             # train, test, install
 ```
 
+Google's Kaggle [asl-signs](https://www.kaggle.com/competitions/asl-signs/data) data adds 94,000 clips of 250 signs by
+21 Deaf signers. It is already landmarks, so it converts in minutes, into its own folder; train on both:
+
+```bash
+backend/.venv/bin/python scripts/extract_sign_clips.py --asl-signs ~/datasets/asl-signs --out data/sign_clips_islr
+backend/.venv/bin/python scripts/train_sign_model.py --clips data/sign_clips data/sign_clips_islr
+```
+
 Extraction runs the app's own MediaPipe path on 480-pixel frames at 15 per second, on all cores but one, and can
 be stopped and rerun. Training prints accuracy on the test split's signers (people it never trained on) next to
 the published model's on the same clips, then installs `backend/assets/sign_model/asl_finetuned.onnx`; restart the

@@ -10,6 +10,13 @@ live, on 480-pixel frames at 15 per second, like the browser sends.
   python scripts/extract_sign_clips.py --asl-citizen ~/datasets/ASL_Citizen --out data/sign_clips
   python scripts/extract_sign_clips.py --csv my_clips.csv --out data/sign_clips   # columns: path,label,signer,split
 
+Google's Isolated Sign Language Recognition data (Kaggle "asl-signs": 94,000 clips of 250 signs by 21 Deaf
+signers, already landmarks from MediaPipe Holistic, so no video to process) converts in minutes. Put it in its own
+folder and pass both folders to the trainer:
+
+  python scripts/extract_sign_clips.py --asl-signs ~/datasets/asl-signs --out data/sign_clips_islr
+  python scripts/train_sign_model.py --clips data/sign_clips data/sign_clips_islr
+
 It uses all CPU cores but one (--workers), prints progress, and can be stopped and rerun: finished clips are
 skipped. Output: data/sign_clips/<split>/<video>.npy (landmark x/y per frame: hands, arms, shoulders, head, eyebrows,
 eyes, mouth) and <split>.csv.
@@ -28,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
-from sign_training.clips import BACKEND, KEEP, compact, default_targets, norm, read_video, sign_for  # noqa: E402
+from sign_training.clips import BACKEND, EXTRACT_FPS, KEEP, compact, default_targets, norm, read_video, sign_for  # noqa: E402
 
 SPLITS = ("train", "val", "test")
 
@@ -51,6 +58,52 @@ def rows_csv(path: Path):
                 raise SystemExit(f"{path}: split must be one of {SPLITS}, got {split!r}")
             yield split, (path.parent / r["path"]).resolve(), r["label"], r.get("signer") or "unknown"
 
+
+
+ISLR_OFFSETS = {"face": 0, "left_hand": 468, "pose": 489, "right_hand": 522}  # the app's Holistic layout
+ISLR_FPS = 30.0
+
+
+def islr_clip(path: str, step: int) -> np.ndarray:
+    """One asl-signs parquet file -> (T, KEEP, 2) float16 at the app's frame rate, NaN where not detected."""
+    import pyarrow.parquet as pq
+
+    from app.vision import sign_model as M
+
+    t = pq.read_table(path, columns=["frame", "type", "landmark_index", "x", "y"])
+    frame = t["frame"].to_numpy()
+    kind = t["type"].to_pylist()
+    idx = t["landmark_index"].to_numpy() + np.array([ISLR_OFFSETS[k] for k in kind])
+    xy = np.stack([t["x"].to_numpy(zero_copy_only=False), t["y"].to_numpy(zero_copy_only=False)], 1).astype(np.float32)
+    frames, row = np.unique(frame, return_inverse=True)
+    hol = np.full((len(frames), M.N_HOLISTIC, 2), np.nan, np.float32)
+    hol[row, idx] = xy
+    hol = hol[::step]
+    has_hand = M._detected(hol, M.LEFT_HAND) | M._detected(hol, M.RIGHT_HAND)
+    return compact(hol) if has_hand.sum() >= 3 else np.zeros((0, len(KEEP), 2), np.float16)
+
+
+def islr_one(src: str, out: str, step: int) -> tuple[str, int, float]:
+    t0 = time.perf_counter()
+    clip = islr_clip(src, step)
+    tmp = out + ".tmp.npy"
+    np.save(tmp, clip)
+    os.replace(tmp, out)
+    return out, len(clip), time.perf_counter() - t0
+
+
+def rows_asl_signs(root: Path, val_signers: int = 2):
+    """The asl-signs train.csv; the participants with the fewest clips form the validation split, so every
+    other signer trains. (Test accuracy is measured on ASL Citizen's unseen signers.)"""
+    f = root / "train.csv"
+    if not f.exists():
+        raise SystemExit(f"{f} not found; --asl-signs should be the unzipped asl-signs folder (train.csv, train_landmark_files/)")
+    with f.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    per = Counter(r["participant_id"] for r in rows)
+    val = {p for p, _ in sorted(per.items(), key=lambda kv: kv[1])[:val_signers]}
+    for r in rows:
+        yield ("val" if r["participant_id"] in val else "train"), root / r["path"], r["sign"], f"islr-{r['participant_id']}"
 
 
 def _landmarker():
@@ -85,6 +138,7 @@ def main(argv=None) -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--asl-citizen", type=Path, help="the unzipped ASL_Citizen folder")
     src.add_argument("--csv", type=Path, help="your own clips: path,label,signer,split (split = train/val/test)")
+    src.add_argument("--asl-signs", type=Path, help="the unzipped Kaggle asl-signs folder (landmarks, no video)")
     ap.add_argument("--out", type=Path, default=Path("data/sign_clips"))
     ap.add_argument("--signs", type=Path, help="text file with the signs to keep, one per line (default: built-in list)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
@@ -99,7 +153,8 @@ def main(argv=None) -> int:
         targets = {norm(s) for s in args.signs.read_text().split() if s.strip()}
         from app.vision import sign_model as M
         targets = {next((s for s in M.SIGNS if norm(s) == t), t) for t in targets}
-    rows = list(rows_asl_citizen(args.asl_citizen) if args.asl_citizen else rows_csv(args.csv))
+    rows = list(rows_asl_citizen(args.asl_citizen) if args.asl_citizen else rows_asl_signs(args.asl_signs) if args.asl_signs
+                else rows_csv(args.csv))
     keep, per = [], Counter()
     for split, video, gloss, signer in rows:
         sign = sign_for(gloss, targets)
@@ -130,17 +185,23 @@ def main(argv=None) -> int:
         print("Clips per split: " + ", ".join(f"{k} {v}" for k, v in sorted(by_split.items())))
         return 0
 
-    from app.config import Settings
-    from app.services.live import FACE_MODEL, HAND_MODEL, POSE_MODEL
+    if args.asl_signs:
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            raise SystemExit("Reading asl-signs needs pyarrow: pip install -r scripts/requirements-sign-training.txt") from None
+    else:
+        from app.config import Settings
+        from app.services.live import FACE_MODEL, HAND_MODEL, POSE_MODEL
 
-    mp_dir = Settings().mediapipe_dir
-    missing = [m for m in (HAND_MODEL, POSE_MODEL, FACE_MODEL) if not (mp_dir / m).exists()]
-    if missing:  # without them the clips would silently lack the body or the face
-        raise SystemExit(f"Missing {', '.join(missing)} in {mp_dir}. Run: python scripts/download_models.py")
+        mp_dir = Settings().mediapipe_dir
+        missing = [m for m in (HAND_MODEL, POSE_MODEL, FACE_MODEL) if not (mp_dir / m).exists()]
+        if missing:  # without them the clips would silently lack the body or the face
+            raise SystemExit(f"Missing {', '.join(missing)} in {mp_dir}. Run: python scripts/download_models.py")
     todo = []
     for split, video, _sign, _signer in keep:
         (args.out / split).mkdir(parents=True, exist_ok=True)
-        out = args.out / split / f"{Path(video).stem}.npy"
+        out = args.out / split / clip_name(video)
         if not out.exists():
             if not Path(video).exists():
                 print(f"missing {video}", file=sys.stderr)
@@ -150,7 +211,8 @@ def main(argv=None) -> int:
     t0, done, no_hands = time.time(), 0, 0
     if todo:
         with ProcessPoolExecutor(args.workers, initializer=_init_worker) as pool:
-            futures = [pool.submit(extract_one, v, o) for v, o in todo]
+            step = max(1, round(ISLR_FPS / EXTRACT_FPS))
+            futures = [pool.submit(islr_one, v, o, step) if args.asl_signs else pool.submit(extract_one, v, o) for v, o in todo]
             for f in as_completed(futures):
                 try:
                     _, hands, _ = f.result()
@@ -165,8 +227,8 @@ def main(argv=None) -> int:
                     print(f"{done}/{len(todo)} clips, {rate:.1f}/s, about {left / 60:.0f} min left"
                           f"{f'; {no_hands} without usable hands' if no_hands else ''}", flush=True)
     for split in SPLITS:
-        lines = [(f"{Path(v).stem}.npy", s, signer) for sp, v, s, signer in keep
-                 if sp == split and (args.out / split / f"{Path(v).stem}.npy").exists()]
+        lines = [(clip_name(v), s, signer) for sp, v, s, signer in keep
+                 if sp == split and (args.out / split / clip_name(v)).exists()]
         if lines:
             with (args.out / f"{split}.csv").open("w", newline="") as fh:
                 w = csv.writer(fh)
@@ -175,6 +237,10 @@ def main(argv=None) -> int:
             print(f"{split}: {len(lines)} clips of {len({s for _, s, _ in lines})} signs -> {args.out / f'{split}.csv'}")
     print("Next: python scripts/train_sign_model.py --clips", args.out)
     return 0
+
+
+def clip_name(video: Path) -> str:
+    return f"{Path(video).stem}.npy"
 
 
 def _init_worker():

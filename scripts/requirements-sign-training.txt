@@ -3,3 +3,4 @@
 -r ../backend/requirements.txt
 torch==2.14.1
 onnx==1.23.2
+pyarrow==26.0.0
