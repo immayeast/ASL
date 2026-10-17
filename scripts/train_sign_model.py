@@ -83,6 +83,9 @@ def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return c
 
 
+BODY_VERSION = 2  # set from --input in main()
+
+
 def windows(clips, body: bool, rng=None):
     """Student inputs (body or published layout) and, when ``body``, the teacher's published-layout inputs."""
     xs, ms, txs, tms = [], [], [], []
@@ -90,7 +93,7 @@ def windows(clips, body: bool, rng=None):
         hol = expand(augment(clip, rng) if rng is not None else clip)
         xy, mask, _ = M.to_window(hol)
         if body:
-            x, m, _ = M.body_window(hol)
+            x, m, _ = M.body_window(hol, BODY_VERSION)
             xs.append(x)
             ms.append(m)
             txs.append(xy)
@@ -117,6 +120,8 @@ def main(argv=None) -> int:
     ap.add_argument("--clips", type=Path, nargs="+", default=[Path("data/sign_clips")],
                     help="one or more clip folders from scripts/extract_sign_clips.py (e.g. ASL Citizen and asl-signs)")
     ap.add_argument("--arch", choices=("body", "published"), default="body")
+    ap.add_argument("--input", choices=sorted(M.BODY_VERSIONS), default=M.BODY2_INPUT,
+                    help="body model input: body-v2 (default) adds hand-to-face distances, facial expression and movement")
     ap.add_argument("--teacher", type=Path, default=BACKEND / "assets" / "sign_model" / M.MODEL_FILE,
                     help="the published model (TFLite)")
     ap.add_argument("--out", type=Path, default=Path("runs/sign_model"))
@@ -131,8 +136,12 @@ def main(argv=None) -> int:
     ap.add_argument("--device", default="auto", help="auto, cpu, mps or cuda")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--install-if-better", action="store_true",
+                    help="install only if test top-1 beats the installed model's (the replaced model is kept in previous/)")
     args = ap.parse_args(argv)
     body = args.arch == "body"
+    global BODY_VERSION
+    BODY_VERSION = M.BODY_VERSIONS[args.input]
     epochs = args.epochs or (80 if body else 40)
     lr = args.lr or (1e-3 if body else 2e-4)
 
@@ -168,6 +177,8 @@ def main(argv=None) -> int:
     few = sorted(s for s, n in counts.items() if n < args.min_clips)
     if few:
         print(f"Left out, fewer than {args.min_clips} training clips: {' '.join(few)}")
+    if not train:
+        raise SystemExit(f"No sign has {args.min_clips} training clips; nothing to train.")
 
     if not args.epochs and len(train) > 10_000:  # big sets (asl-signs): about as many training steps, not 10x more
         epochs = max(12, round(epochs * 10_000 / len(train)))
@@ -175,7 +186,7 @@ def main(argv=None) -> int:
     teacher = from_tflite(args.teacher).to(device).eval()
     if body:
         student = SignTransformer(num_classes=len(signs), hidden=256, layers=4, heads=4, ff=512, dropout=0.3,
-                                  n_features=M.BODY_FEATURES)
+                                  n_features=M.BODY2_FEATURES if BODY_VERSION >= 2 else M.BODY_FEATURES)
     else:
         student = copy.deepcopy(teacher)
         old_head = student.head[1]
@@ -291,14 +302,29 @@ Test split: {report['test_signers']} signers the model never trained on.
     if np.abs(got - ref).max() > 1e-3:
         raise SystemExit(f"ONNX export disagrees with PyTorch (max difference {np.abs(got - ref).max():.4f}); not installing")
     version = f"asl-{args.arch}-{len(signs)}-{time.strftime('%Y%m%d-%H%M')}"
-    info = {"signs": signs, "version": version, "input": M.BODY_INPUT if body else "published-v1", "report": report}
+    info = {"signs": signs, "version": version, "input": args.input if body else "published-v1", "report": report}
     (args.out / M.FINETUNED_INFO).write_text(json.dumps(info, indent=1))
     print(f"Saved {onnx_path} ({onnx_path.stat().st_size / 1e6:.1f} MB) and {args.out / M.FINETUNED_INFO}")
+    dest = BACKEND / "assets" / "sign_model"
+    old = None
+    try:
+        old = json.loads((dest / M.FINETUNED_INFO).read_text()).get("report", {}).get("test_top1")
+    except (OSError, ValueError):
+        pass
+    new = report.get("test_top1")
+    if args.install_if_better and old is not None and not (new is not None and new > old):
+        print(f"Not installing: test top-1 {new} is not better than the installed model's {old:.3f}. "
+              f"The new model is in {args.out}.")
+        return 0
     if not args.no_install:
-        dest = BACKEND / "assets" / "sign_model"
+        if (dest / M.FINETUNED_FILE).exists():  # keep the model being replaced
+            (dest / "previous").mkdir(exist_ok=True)
+            for f in (M.FINETUNED_FILE, M.FINETUNED_INFO):
+                if (dest / f).exists():
+                    (dest / "previous" / f).write_bytes((dest / f).read_bytes())
         (dest / M.FINETUNED_FILE).write_bytes(onnx_path.read_bytes())
         (dest / M.FINETUNED_INFO).write_text(json.dumps(info, indent=1))
-        print(f"Installed in {dest}. Restart the backend to use it; delete {M.FINETUNED_FILE} there to go back.")
+        print(f"Installed in {dest} (the model it replaced is in {dest / 'previous'}). Restart the backend to use it.")
     return 0
 
 

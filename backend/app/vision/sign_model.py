@@ -199,6 +199,8 @@ def to_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
 # the shoulders in shoulder widths, so where a hand is relative to the head and chest counts, and each hand's shape
 # is also given relative to its own wrist. Training and the live app both build windows with body_window().
 BODY_INPUT = "body-v1"
+BODY2_INPUT = "body-v2"  # body-v1 plus hand-to-face distances, facial expression and movement (see body_window)
+BODY_VERSIONS = {BODY_INPUT: 1, BODY2_INPUT: 2}
 _BROW_R = [46, 53, 52, 65, 55, 70, 63, 105, 66, 107]  # MediaPipe face mesh, signer's right; the next list mirrors it
 _BROW_L = [276, 283, 282, 295, 285, 300, 293, 334, 296, 336]
 _EYE_R = [33, 7, 163, 144, 145, 153, 154, 155, 133, 246, 161, 160, 159, 158, 157, 173]
@@ -214,6 +216,15 @@ BODY_POINTS = np.concatenate([
 ]).astype(int)
 N_BODY = BODY_POINTS.size  # 153
 BODY_FEATURES = N_BODY * 2 + 42 * 2 + 3  # positions, both hand shapes, which parts were seen
+# body-v2 adds, per frame: where 5 points of each hand (wrist, thumb, index, middle and little fingertips) are
+# relative to 8 face landmarks (nose, forehead, chin, mouth, both eyes, both ears); 6 facial-expression measures
+# (each eyebrow's height over its eye, mouth open, mouth width, each eye's opening); and how far both hands and
+# arms moved since the previous frame.
+_HAND_KEYS = [0, 4, 8, 12, 20]
+_N_ANCHORS = 8
+_N_EXPR = 6
+_ARM_POINTS = [13, 14, 15, 16]  # pose elbows and wrists
+BODY2_FEATURES = BODY_FEATURES + 2 * len(_HAND_KEYS) * _N_ANCHORS * 2 + _N_EXPR + (42 + len(_ARM_POINTS)) * 2
 # what a training clip keeps per frame (scripts/extract_sign_clips.py and learning from corrections): every point
 # either model reads
 STORED_POINTS = np.unique(np.concatenate((COLS_LEFT, COLS_RIGHT, BODY_POINTS)))
@@ -263,13 +274,63 @@ def _hand_shape(hand: np.ndarray) -> np.ndarray:
         return (hand - hand[:, :1]) / np.where(size > 1e-6, size, np.nan)
 
 
-def body_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
-    """(T, 543, 2) Holistic frames -> (64, BODY_FEATURES) window, mask (64,), and whether it was mirrored.
+_BPOS = {int(p): i for i, p in enumerate(BODY_POINTS)}
+
+
+def _b(*points: int) -> list[int]:
+    return [_BPOS[int(p)] for p in points]
+
+
+# face anchors as BODY_POINTS indices (after mirroring, "right" is always the dominant side's)
+_A_NOSE, _A_FOREHEAD, _A_CHIN = _b(1), _b(10), _b(152)
+_A_MOUTH = _b(13, 14)
+_A_EYE_R, _A_EYE_L = _b(*_EYE_R), _b(*_EYE_L)
+_A_EAR_R, _A_EAR_L = _b(POSE0 + 7), _b(POSE0 + 8)
+_ANCHORS = [_A_NOSE, _A_FOREHEAD, _A_CHIN, _A_MOUTH, _A_EYE_R, _A_EYE_L, _A_EAR_R, _A_EAR_L]
+_E_BROW_R, _E_BROW_L = _b(*_BROW_R), _b(*_BROW_L)
+_E_LIP_TOP, _E_LIP_BOTTOM, _E_MOUTH_R, _E_MOUTH_L = _b(13), _b(14), _b(61), _b(291)
+_E_LID_R = (_b(159), _b(145))
+_E_LID_L = (_b(386), _b(374))
+_B_ARMS = _b(*(POSE0 + np.array(_ARM_POINTS)))
+
+
+def _mean(pts: np.ndarray, idx: list[int]) -> np.ndarray:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmean(pts[:, idx], axis=1)
+
+
+def _face_features(pts: np.ndarray, dom: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """body-v2's extra per-frame features: hand-to-face offsets, facial expression, movement. ``pts`` is
+    (n, N_BODY, 2) in shoulder widths, already mirrored so the dominant hand is the left-hand slot."""
+    n = len(pts)
+    anchors = np.stack([_mean(pts, a) for a in _ANCHORS], axis=1)  # (n, 8, 2)
+    rel = [(hand[:, _HAND_KEYS][:, :, None] - anchors[:, None]).reshape(n, -1) for hand in (dom, other)]
+    face_h = np.linalg.norm(_mean(pts, _A_FOREHEAD) - _mean(pts, _A_CHIN), axis=1)
+    face_h = np.where(face_h > 1e-3, face_h, np.nan)[:, None]
+
+    def dist(a, b):
+        return np.linalg.norm(_mean(pts, a) - _mean(pts, b), axis=1, keepdims=True) / face_h
+
+    expr = np.concatenate([
+        (_mean(pts, _A_EYE_R)[:, 1:] - _mean(pts, _E_BROW_R)[:, 1:]) / face_h,  # eyebrow raised: larger
+        (_mean(pts, _A_EYE_L)[:, 1:] - _mean(pts, _E_BROW_L)[:, 1:]) / face_h,
+        dist(_E_LIP_TOP, _E_LIP_BOTTOM), dist(_E_MOUTH_R, _E_MOUTH_L),
+        dist(*_E_LID_R), dist(*_E_LID_L)], axis=1)
+    moving = np.concatenate([dom, other, pts[:, _B_ARMS]], axis=1)
+    vel = np.zeros_like(moving)
+    vel[1:] = moving[1:] - moving[:-1]
+    return np.concatenate([*rel, 5.0 * expr, 3.0 * vel.reshape(n, -1)], axis=1)
+
+
+def body_window(frames: np.ndarray, version: int = 1) -> tuple[np.ndarray, np.ndarray, bool]:
+    """(T, 543, 2) Holistic frames -> (64, BODY_FEATURES or BODY2_FEATURES) window, mask (64,), and whether it
+    was mirrored.
 
     Keeps frames where either hand is visible. Right-dominant signing is mirrored (and left/right points swapped)
     so the dominant hand is always the same input, as in the published model."""
     left, right = _detected(frames, LEFT_HAND), _detected(frames, RIGHT_HAND)
-    x = np.zeros((INPUT_SIZE, BODY_FEATURES), np.float32)
+    x = np.zeros((INPUT_SIZE, BODY2_FEATURES if version >= 2 else BODY_FEATURES), np.float32)
     keep = left | right
     if not keep.any():
         return x, np.zeros(INPUT_SIZE, np.float32), False
@@ -282,8 +343,11 @@ def body_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
     dom, other = pts[:, _B_LEFT_HAND], pts[:, _B_RIGHT_HAND]
     seen = np.stack([np.isfinite(dom).all(axis=(1, 2)), np.isfinite(other).all(axis=(1, 2)),
                      np.isfinite(pts[:, _B_FACE]).any(axis=(1, 2))], axis=1).astype(np.float32)
-    feats = np.concatenate([pts.reshape(len(pts), -1), _hand_shape(dom).reshape(len(pts), -1),
-                            _hand_shape(other).reshape(len(pts), -1), seen], axis=1)
+    parts = [pts.reshape(len(pts), -1), _hand_shape(dom).reshape(len(pts), -1),
+             _hand_shape(other).reshape(len(pts), -1), seen]
+    if version >= 2:
+        parts.append(_face_features(pts, dom, other))
+    feats = np.concatenate(parts, axis=1)
     if len(feats) > INPUT_SIZE:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -382,8 +446,17 @@ class SignTransformerRecognizer(Recognizer):
         return next((s for s, (lab, _) in zip(self.signs, self._labels) if lab == label), None)
 
     @property
+    def body_version(self) -> int:
+        """0 for the published model's input, else the body_window() version the model was trained on."""
+        return BODY_VERSIONS.get((self._info or {}).get("input"), 0)
+
+    @property
     def body_input(self) -> bool:
-        return bool(self._info and self._info.get("input") == BODY_INPUT)
+        return self.body_version > 0
+
+    def window(self, frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
+        """The model's input window for (T, 543, 2) Holistic frames."""
+        return body_window(frames, self.body_version) if self.body_input else to_window(frames)
 
     @property
     def finetuned(self) -> bool:
@@ -445,7 +518,7 @@ class SignTransformerRecognizer(Recognizer):
         """Class probabilities for one sign. With ``sign_crops``, also scores the sign with a little cut from its start
         and from its end and averages: a live segment often carries a bit of the previous movement or the hand
         dropping afterwards, and averaging over trims makes the reading less sensitive to where the cut fell."""
-        window = body_window if self.body_input else to_window
+        window = self.window
         n, cut = len(frames), max(1, round(len(frames) * 0.15))
         spans = [(0, n)] + ([(cut, n), (0, n - cut), (cut, n - cut)] if self.crops and n >= 12 else [])
         return np.mean([model(*window(frames[a:b])[:2]) for a, b in spans], axis=0)

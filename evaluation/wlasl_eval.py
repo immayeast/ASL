@@ -143,7 +143,7 @@ def main(argv=None) -> int:
             if not (M._detected(hol, M.LEFT_HAND) | M._detected(hol, M.RIGHT_HAND)).any():
                 row[name] = None
                 continue
-            xy, mask, _ = (M.body_window if rec.body_input else M.to_window)(hol)
+            xy, mask, _ = rec.window(hol)
             t0 = time.perf_counter()
             probs = model(xy, mask)
             timings["model_ms"].append((time.perf_counter() - t0) * 1000)

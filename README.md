@@ -107,10 +107,11 @@ backend/.venv/bin/python scripts/train_sign_model.py                            
 ```
 
 Google's Kaggle [asl-signs](https://www.kaggle.com/competitions/asl-signs/data) data adds 94,000 clips of 250 signs by
-21 Deaf signers. It is already landmarks, so it converts in minutes, into its own folder; train on both:
+21 Deaf signers. It is already landmarks, so it converts in minutes, into its own folder, straight from the
+downloaded zip (or the unzipped folder); train on both:
 
 ```bash
-backend/.venv/bin/python scripts/extract_sign_clips.py --asl-signs ~/datasets/asl-signs --out data/sign_clips_islr
+backend/.venv/bin/python scripts/extract_sign_clips.py --asl-signs ~/Downloads/asl-signs.zip --out data/sign_clips_islr
 backend/.venv/bin/python scripts/train_sign_model.py --clips data/sign_clips data/sign_clips_islr
 ```
 
@@ -119,6 +120,33 @@ be stopped and rerun. Training prints accuracy on the test split's signers (peop
 the published model's on the same clips, then installs `backend/assets/sign_model/asl_finetuned.onnx`; restart the
 backend to use it, and delete that file (and its `.json`) to go back. Your own clips work too: `--csv clips.csv`
 with columns `path,label,signer,split`. The sign list is in `scripts/sign_training/clips.py`, or pass `--signs file.txt`.
+
+The body model's input is `body-v2` (`--input`): on top of the hands, arms and face it measures each hand from the
+nose, eyes, ears, eyebrows and mouth, reads the eyebrows (raised or pressed down), eyes and mouth as expressions,
+and adds how fast the hands and arms move. `--input body-v1` trains the older layout.
+
+### Fingerspelling
+
+Names and words the sign model gets wrong can be fingerspelled. `scripts/train_fingerspelling.py` trains a reader on
+Kaggle's [asl-fingerspelling](https://www.kaggle.com/competitions/asl-fingerspelling/data) landmarks (phrases spelled
+by 100+ signers): a CTC model that turns a stretch of the signing hand's frames into letters, without pauses between
+them. It reads the zip as downloaded, keeping only the hands, nose and shoulders (a few GB in `data/fingerspell`),
+and installs `backend/assets/fingerspell/fingerspell.onnx`:
+
+```bash
+backend/.venv/bin/python scripts/train_fingerspelling.py --data ~/Downloads/asl-fingerspelling.zip --hours 4
+```
+
+### Train overnight
+
+`scripts/train_overnight.sh` does all of it unattended: it converts asl-signs, trains the sign model on every clip
+folder and your corrections, exports the agent's sign animations and trains the fingerspelling reader, installing
+each model only if it beats the installed one (the replaced one goes to `previous/`). It waits for downloads still
+in progress and logs to `runs/overnight-<date>.log`. On a Mac, keep it awake with:
+
+```bash
+caffeinate -i scripts/train_overnight.sh    # ASL_SIGNS=... ASL_FINGERSPELLING=... if the zips are not in ~/Downloads
+```
 
 Signs you correct during a conversation (see below) are saved in `backend/data/personal/` and the trainer adds them
 to its training clips, drawn three times as often (`--personal-weight`), so retraining fits the model to your

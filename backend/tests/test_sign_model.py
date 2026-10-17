@@ -222,6 +222,26 @@ def test_body_window_is_relative_to_the_shoulders_and_mirrors_right_handed_signi
     assert not M.body_window(np.full((5, M.N_HOLISTIC, 2), np.nan, np.float32))[1].any()
 
 
+def test_body_v2_relates_the_hands_to_the_face_and_reads_eyebrows():
+    def frames(brow_y):
+        f = np.full((10, M.N_HOLISTIC, 2), np.nan, np.float32)
+        f[:, M.POSE0 + 11], f[:, M.POSE0 + 12] = (0.6, 0.6), (0.4, 0.6)
+        f[:, [10, 152]] = [(0.5, 0.2), (0.5, 0.45)]  # forehead, chin
+        f[:, M._EYE_R + M._EYE_L] = (0.5, 0.3)
+        f[:, M._BROW_R + M._BROW_L] = (0.5, brow_y)
+        f[:, 1] = (0.5, 0.35)  # nose tip
+        f[:, M.LEFT_HAND] = np.stack([np.full(21, 0.5), np.full(21, 0.35)], axis=1)  # the whole hand on the nose
+        return f
+
+    x, mask, _ = M.body_window(frames(0.27), version=2)
+    assert x.shape == (64, M.BODY2_FEATURES) and np.allclose(x[:, :M.BODY_FEATURES], M.body_window(frames(0.27))[0])
+    extra = x[0, M.BODY_FEATURES:]
+    assert np.allclose(extra[:2], 0.0)  # dominant wrist to nose: no offset
+    raised = M.body_window(frames(0.22), version=2)[0][0, M.BODY_FEATURES:]
+    brow = 2 * 5 * 8 * 2  # the expression features follow the hand-to-face offsets
+    assert raised[brow] > extra[brow] > 0
+
+
 def test_model_trained_on_body_input_reads_body_windows(settings, vocab, tmp_path):
     pytest.importorskip("onnxruntime")
     settings = settings.model_copy(update={"assets_dir": tmp_path})

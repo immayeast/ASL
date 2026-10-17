@@ -70,7 +70,7 @@ def islr_clip(path: str, step: int) -> np.ndarray:
 
     from app.vision import sign_model as M
 
-    t = pq.read_table(path, columns=["frame", "type", "landmark_index", "x", "y"])
+    t = pq.read_table(_open_islr(path), columns=["frame", "type", "landmark_index", "x", "y"])
     frame = t["frame"].to_numpy()
     kind = t["type"].to_pylist()
     idx = t["landmark_index"].to_numpy() + np.array([ISLR_OFFSETS[k] for k in kind])
@@ -81,6 +81,22 @@ def islr_clip(path: str, step: int) -> np.ndarray:
     hol = hol[::step]
     has_hand = M._detected(hol, M.LEFT_HAND) | M._detected(hol, M.RIGHT_HAND)
     return compact(hol) if has_hand.sum() >= 3 else np.zeros((0, len(KEEP), 2), np.float16)
+
+
+_ZIPS: dict = {}
+
+
+def _open_islr(path: str):
+    """A parquet path, or "<file>.zip::<member>" read straight from the Kaggle download without unzipping it."""
+    if "::" not in path:
+        return path
+    import io
+    import zipfile
+
+    zpath, member = path.split("::", 1)
+    if zpath not in _ZIPS:  # one open zip per worker process
+        _ZIPS[zpath] = zipfile.ZipFile(zpath)
+    return io.BytesIO(_ZIPS[zpath].read(member))
 
 
 def islr_one(src: str, out: str, step: int) -> tuple[str, int, float]:
@@ -95,15 +111,24 @@ def islr_one(src: str, out: str, step: int) -> tuple[str, int, float]:
 def rows_asl_signs(root: Path, val_signers: int = 2):
     """The asl-signs train.csv; the participants with the fewest clips form the validation split, so every
     other signer trains. (Test accuracy is measured on ASL Citizen's unseen signers.)"""
-    f = root / "train.csv"
-    if not f.exists():
-        raise SystemExit(f"{f} not found; --asl-signs should be the unzipped asl-signs folder (train.csv, train_landmark_files/)")
-    with f.open(newline="") as fh:
-        rows = list(csv.DictReader(fh))
+    if root.suffix == ".zip":
+        import io
+        import zipfile
+
+        with zipfile.ZipFile(root) as z:
+            rows = list(csv.DictReader(io.TextIOWrapper(z.open("train.csv"), newline="")))
+        where = lambda p: f"{root}::{p}"  # noqa: E731
+    else:
+        f = root / "train.csv"
+        if not f.exists():
+            raise SystemExit(f"{f} not found; --asl-signs should be asl-signs.zip or its unzipped folder (train.csv, train_landmark_files/)")
+        with f.open(newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        where = lambda p: root / p  # noqa: E731
     per = Counter(r["participant_id"] for r in rows)
     val = {p for p, _ in sorted(per.items(), key=lambda kv: kv[1])[:val_signers]}
     for r in rows:
-        yield ("val" if r["participant_id"] in val else "train"), root / r["path"], r["sign"], f"islr-{r['participant_id']}"
+        yield ("val" if r["participant_id"] in val else "train"), where(r["path"]), r["sign"], f"islr-{r['participant_id']}"
 
 
 def _landmarker():
@@ -138,7 +163,7 @@ def main(argv=None) -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--asl-citizen", type=Path, help="the unzipped ASL_Citizen folder")
     src.add_argument("--csv", type=Path, help="your own clips: path,label,signer,split (split = train/val/test)")
-    src.add_argument("--asl-signs", type=Path, help="the unzipped Kaggle asl-signs folder (landmarks, no video)")
+    src.add_argument("--asl-signs", type=Path, help="Kaggle asl-signs.zip, or its unzipped folder (landmarks, no video)")
     ap.add_argument("--out", type=Path, default=Path("data/sign_clips"))
     ap.add_argument("--signs", type=Path, help="text file with the signs to keep, one per line (default: built-in list)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
@@ -203,7 +228,7 @@ def main(argv=None) -> int:
         (args.out / split).mkdir(parents=True, exist_ok=True)
         out = args.out / split / clip_name(video)
         if not out.exists():
-            if not Path(video).exists():
+            if "::" not in str(video) and not Path(video).exists():
                 print(f"missing {video}", file=sys.stderr)
                 continue
             todo.append((str(video), str(out)))
