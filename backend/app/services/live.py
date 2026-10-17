@@ -33,8 +33,9 @@ from ..agent.composer import LLMComposer, RuleComposer, UtteranceSign
 from ..config import Settings
 from ..models.schemas import RecognitionResult
 from ..vision import media as M
+from ..vision.face_markers import BrowTracker, brow_measures
 from ..vision.features import InsufficientLandmarks
-from ..vision.landmarks import HAND_MODEL, POSE_MODEL, _mp_image, model_path
+from ..vision.landmarks import FACE_MODEL, HAND_MODEL, POSE_MODEL, _mp_image, model_path
 from ..vision.recognizer import Recognizer, RecognizerUnavailable, english_for
 from ..vision.streaming import SegmenterConfig, SegmentEvent, StreamFrame, StreamSegmenter
 from ..vision.types import FrameLandmarks, HandObservation, MediaContext, Segment
@@ -60,7 +61,7 @@ class StreamingLandmarker:
     """MediaPipe hand (and optionally pose) landmarkers in VIDEO mode, kept open for one live session
     so tracking carries over from frame to frame."""
 
-    def __init__(self, model_dir, use_pose: bool = True, min_confidence: float = 0.5):
+    def __init__(self, model_dir, use_pose: bool = True, min_confidence: float = 0.5, use_face: bool = False):
         from mediapipe.tasks.python import BaseOptions, vision
 
         self._last_ts = -1
@@ -72,6 +73,10 @@ class StreamingLandmarker:
         if use_pose and (model_dir / POSE_MODEL).exists():
             self.pose = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
                 base_options=BaseOptions(model_asset_path=str(model_dir / POSE_MODEL)), running_mode=vision.RunningMode.VIDEO, num_poses=1))
+        self.face = None  # lip points for the pretrained sign model
+        if use_face and (model_dir / FACE_MODEL).exists():
+            self.face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=str(model_dir / FACE_MODEL)), running_mode=vision.RunningMode.VIDEO, num_faces=1))
 
     def detect(self, frame_bgr: np.ndarray, t_ms: float, index: int) -> FrameLandmarks:
         ts = max(int(t_ms), self._last_ts + 1)  # MediaPipe needs strictly increasing timestamps
@@ -85,12 +90,18 @@ class StreamingLandmarker:
             pr = self.pose.detect_for_video(img, ts)
             if pr.pose_landmarks:
                 pose = np.array([[p.x, p.y, p.z] for p in pr.pose_landmarks[0]], dtype=np.float32)
-        return FrameLandmarks(index, t_ms, hands, pose, 0.5)
+        face = None
+        if self.face is not None and hands:  # the sign model only reads frames with a hand
+            fr = self.face.detect_for_video(img, ts)
+            if fr.face_landmarks:
+                face = np.array([[p.x, p.y, p.z] for p in fr.face_landmarks[0]], dtype=np.float32)
+        return FrameLandmarks(index, t_ms, hands, pose, 0.5, face)
 
     def close(self) -> None:
         self.hands.close()
-        if self.pose is not None:
-            self.pose.close()
+        for m in (self.pose, self.face):
+            if m is not None:
+                m.close()
 
 
 def decode_frame_packet(data: bytes, max_bytes: int) -> tuple[float, np.ndarray]:
@@ -116,7 +127,7 @@ def decode_frame_packet(data: bytes, max_bytes: int) -> tuple[float, np.ndarray]
 def parse_landmarks_message(msg: dict, index: int) -> tuple[float, FrameLandmarks]:
     """JSON landmarks message (for clients that run hand tracking on the device):
     {"type": "landmarks", "t": ms, "hands": [{"handedness": "Right", "score": 0.9, "landmarks": [[x, y, z] x 21]}],
-     "pose": [[x, y, z] x 33] | null}. Coordinates are MediaPipe-normalized and not mirrored."""
+     "pose": [[x, y, z] x 33] | null, "face": [[x, y, z] x 478] | null (optional)}. Coordinates are MediaPipe-normalized and not mirrored."""
     try:
         t_ms = float(msg["t"])
         hands = []
@@ -126,6 +137,12 @@ def parse_landmarks_message(msg: dict, index: int) -> tuple[float, FrameLandmark
                 raise ValueError("each hand needs 21 [x, y, z] landmarks")
             label = "Left" if h.get("handedness") == "Left" else "Right"
             hands.append(HandObservation(lm, label, float(h.get("score", 1.0))))
+        face = msg.get("face")
+        face_arr = None
+        if face is not None:
+            face_arr = np.asarray(face, dtype=np.float32)
+            if face_arr.ndim != 2 or face_arr.shape[0] < 468 or face_arr.shape[1] != 3 or not np.isfinite(face_arr).all():
+                raise ValueError("face needs 468 or 478 [x, y, z] landmarks")
         pose = msg.get("pose")
         pose_arr = None
         if pose is not None:
@@ -136,7 +153,7 @@ def parse_landmarks_message(msg: dict, index: int) -> tuple[float, FrameLandmark
         raise LiveInputError("bad_landmarks", f"Invalid landmarks message: {e}") from e
     if not np.isfinite(t_ms) or len(hands) > 2:
         raise LiveInputError("bad_landmarks", "Invalid landmarks message: bad timestamp or more than two hands.")
-    return t_ms, FrameLandmarks(index, t_ms, hands, pose_arr, 0.5)
+    return t_ms, FrameLandmarks(index, t_ms, hands, pose_arr, 0.5, face_arr)
 
 
 def segment_context(frames: list[StreamFrame]) -> tuple[MediaContext, Segment]:
@@ -149,7 +166,7 @@ def segment_context(frames: list[StreamFrame]) -> tuple[MediaContext, Segment]:
         if idx in track and len(track[idx].hands) >= len(f.landmarks.hands):
             continue
         lm = f.landmarks
-        track[idx] = FrameLandmarks(idx, f.t_ms - t0, lm.hands, lm.pose, lm.detection_confidence)
+        track[idx] = FrameLandmarks(idx, f.t_ms - t0, lm.hands, lm.pose, lm.detection_confidence, lm.face)
     n = max(track) + 1
     images = None
     if all(f.image is not None for f in frames):
@@ -181,6 +198,19 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
     return "unrecognized", f"best score {top:.2f} is too low"
 
 
+# The sign transformers were trained on whole clips that include the hand rising into place, and they read holds
+# and repetitions as part of a sign: open a sign as soon as a hand comes into view, keep more lead-in, and let a sign
+# pause a little longer before closing it. Tuned on real WLASL clips (evaluation/wlasl_eval.py) with the published
+# model: top-1 37% -> 46% (the whole-clip ceiling), one segment per single-sign clip 90% -> 98%.
+# A segment this long may be two signs signed without a pause; it is split where the hands slow down most when the
+# two halves are each read, as different signs, more confidently than the whole (SPLIT_GAIN times, and at least
+# SPLIT_MIN_SCORE). Tuned on WLASL clips joined without a pause (evaluation/wlasl_pairs.py): both signs of a pair
+# read 23% -> 36% of the time, while 90% of single clips stay one sign (97% without splitting).
+SPLIT_MIN_MS = 900.0
+SPLIT_GAIN = 1.3
+SPLIT_MIN_SCORE = 0.3
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=1000.0)
+
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 
 
@@ -197,21 +227,35 @@ class LiveTranslator:
         self.vocab = vocab
         self.recognizers = recognizers
         self.composer = LLMComposer(provider) if provider else RuleComposer()
-        self.segmenter = StreamSegmenter(segmenter_config)
         self.session_id = uuid.uuid4().hex
-        self._landmarker_factory = landmarker_factory or (lambda: StreamingLandmarker(settings.mediapipe_dir))
+        self._landmarker_factory = landmarker_factory or (lambda: StreamingLandmarker(
+            settings.mediapipe_dir, min_confidence=settings.live_hand_confidence,
+            use_face=settings.live_face_landmarks and self.method == "sign_transformer"))
         self._landmarker = None
         self._index = 0
         self._last_t = -float("inf")
         self._utterance_id = 1
         self._utterance: list[UtteranceSign] = []
+        # conversation mode: also pass low-confidence signs (with their candidates) on, so the agent can
+        # infer them from context instead of losing them
+        self.keep_low_confidence = False
         self.method = self._pick_method()
+        if segmenter_config is None and self.method == "sign_transformer":
+            segmenter_config = TRANSFORMER_SEGMENTER
+        self.segmenter = StreamSegmenter(segmenter_config)
         self.keep_images = self.method == "gesture_pretrained"
         self.stats = {"frames": 0, "frames_with_hands": 0, "signs": 0, "accepted": 0}
+        # landmarks of recent signs (Holistic layout), so a sign the signer corrects can become a training clip
+        self.sign_frames: dict[int, np.ndarray] = {}
+        # eyebrows during the utterance (raised: yes/no question, lowered: wh-question), against the signer's usual
+        self.brows = BrowTracker()
+        self._utterance_brows: list[tuple[float, float]] = []
+        # while the signer fingerspells, frames are collected here (Holistic layout) instead of read as signs
+        self.spelling: list[np.ndarray] | None = None
 
     # ------------------------------------------------------------------ status
     def _pick_method(self) -> str | None:
-        for name in ("landmark_classifier", "gesture_pretrained"):
+        for name in ("sign_transformer", "landmark_classifier", "gesture_pretrained"):
             r = self.recognizers.get(name)
             if r is not None and r.status()["available"] and r.supports("video"):
                 return name
@@ -224,7 +268,7 @@ class LiveTranslator:
         if self.method is None:
             notes.append("No recognizer is available yet: signs will be detected but not translated. Train the classifier on the Teach page.")
         elif self.method == "gesture_pretrained":
-            notes.append("No trained classifier: only the I LOVE YOU handshape can be recognized. Train the classifier on the Teach page.")
+            notes.append("No sign model: only the I LOVE YOU handshape can be recognized. Run scripts/download_sign_model.py or train the classifier on the Teach page.")
         labels = (st.get("heads", {}).get("sequence", {}) or {}).get("labels") if self.method == "landmark_classifier" else st.get("supported_signs")
         notes.append("Pause briefly between signs. Captions cover isolated signs from the supported vocabulary only.")
         return {"type": "ready", "session_id": self.session_id, "method": self.method, "model_version": st.get("model_version"),
@@ -267,7 +311,15 @@ class LiveTranslator:
         self.stats["frames"] += 1
         if frame.landmarks.hands:
             self.stats["frames_with_hands"] += 1
-        events = self.segmenter.push(frame)
+        if self.spelling is not None:
+            from ..vision.sign_model import holistic_frame
+
+            if frame.landmarks.hands:
+                self.spelling.append(holistic_frame(frame.landmarks))
+                del self.spelling[:-600]
+            events = []
+        else:
+            events = self.segmenter.push(frame)
         tracking = {"type": "tracking", "t": frame.t_ms, "hands": len(frame.landmarks.hands), "state": self.segmenter.state,
                     "activity": round(frame.activity or 0.0, 2)}
         if with_points:  # let the page draw what the tracker sees (2D points, rounded)
@@ -281,21 +333,24 @@ class LiveTranslator:
         if ev.kind == "opened":
             out.messages.append({"type": "sign_started", "segment_id": ev.segment_id, "start_ms": ev.start_ms})
         elif ev.kind == "progress":
-            if self.method == "landmark_classifier":  # cheap enough to run mid-sign; the gesture model is not
+            if self.method in ("sign_transformer", "landmark_classifier"):  # cheap enough to run mid-sign; the gesture model is not
                 res = self._recognize(ev.frames, mirrored=False)
                 if res is not None and res.candidate_signs:
                     out.messages.append({"type": "partial", "segment_id": ev.segment_id, "candidates": self._cands(res, 3)})
         elif ev.kind == "discarded":
             out.messages.append({"type": "sign_discarded", "segment_id": ev.segment_id, "reason": "too short to be a sign"})
         elif ev.kind == "closed":
-            out.messages.append(self._finish_sign(ev))
+            for part in self._split(ev):
+                out.messages.append(self._finish_sign(part))
         elif ev.kind == "utterance_end":
             signs = [s for s in self._utterance if s.status in ("accepted", "uncertain")]
             if signs:
                 out.compose.append((self._utterance_id, signs))
+            face = self.brows.marker(self._utterance_brows)
             out.messages.append({"type": "utterance_end", "utterance_id": self._utterance_id, "signs": len(self._utterance),
-                                 "composing": bool(signs)})
+                                 "composing": bool(signs), "face": face})
             self._utterance = []
+            self._utterance_brows = []
             self._utterance_id += 1
 
     def _recognize(self, frames: list[StreamFrame], mirrored: bool) -> RecognitionResult | None:
@@ -309,6 +364,33 @@ class LiveTranslator:
             log.info("live recognition skipped: %s", e)
             return None
 
+    def _split(self, ev: SegmentEvent) -> list[SegmentEvent]:
+        """One segment, or two when it holds two signs signed back to back (see SPLIT_MIN_MS)."""
+        frames = ev.frames
+        if self.method != "sign_transformer" or len(frames) < 10 or frames[-1].t_ms - frames[0].t_ms < SPLIT_MIN_MS:
+            return [ev]
+        whole = self._recognize(frames, mirrored=False)
+        if whole is None or not whole.candidate_signs:
+            return [ev]
+        n = len(frames)
+        act = np.array([f.activity or 0.0 for f in frames])
+        lo, hi = int(n * 0.3), int(n * 0.7)
+        cuts = {int(n * 0.4), int(n * 0.5), int(n * 0.6), lo + int(np.argmin(act[lo:hi]))}
+        best = None
+        for c in sorted(cuts):
+            left, right = self._recognize(frames[:c], mirrored=False), self._recognize(frames[c:], mirrored=False)
+            if not (left and right and left.candidate_signs and right.candidate_signs):
+                continue
+            a, b = left.candidate_signs[0], right.candidate_signs[0]
+            score = min(a.score, b.score)
+            if a.label != b.label and (best is None or score > best[0]):
+                best = (score, c)
+        if best is None or best[0] <= max(whole.candidate_signs[0].score * SPLIT_GAIN, SPLIT_MIN_SCORE):
+            return [ev]
+        c = best[1]
+        return [SegmentEvent("closed", ev.segment_id, frames[:c], "split"),
+                SegmentEvent("closed", self.segmenter.new_id(), frames[c:], ev.reason)]
+
     def _cands(self, res: RecognitionResult, n: int) -> list[dict]:
         return [{"label": c.label, "english": c.english or english_for(self.vocab, c.label) or c.label, "score": round(c.score, 4)}
                 for c in res.candidate_signs[:n]]
@@ -318,9 +400,16 @@ class LiveTranslator:
         self.stats["signs"] += 1
         msg = {"type": "sign", "segment_id": ev.segment_id, "utterance_id": self._utterance_id, "start_ms": ev.start_ms,
                "end_ms": ev.end_ms, "end_reason": ev.reason, "method": self.method}
+        self._utterance_brows += [b for b in (brow_measures(f.landmarks.face) for f in ev.frames) if b is not None]
         if self.method is None:
             msg.update(status="no_recognizer", reason="no recognizer is available", label=None, english=None, score=None, candidates=[])
             return msg
+        if self.method == "sign_transformer" and ev.frames:
+            from ..vision.sign_model import holistic_frame
+
+            self.sign_frames[ev.segment_id] = np.stack([holistic_frame(f.landmarks) for f in ev.frames])
+            for k in sorted(self.sign_frames)[:-40]:
+                del self.sign_frames[k]
         attempts = []
         for mirrored in (False, True):
             res = self._recognize(ev.frames, mirrored)
@@ -343,8 +432,9 @@ class LiveTranslator:
                    latency_ms=round((time.perf_counter() - t0) * 1000, 1))
         if status == "accepted":
             self.stats["accepted"] += 1
-        if top is not None and status in ("accepted", "uncertain"):
-            self._utterance.append(UtteranceSign(ev.segment_id, status, top.label, english, top.score, self._cands(res, 3)))
+        if top is not None and (status in ("accepted", "uncertain") or (self.keep_low_confidence and not (res.novelty or 0) > policies.NOVELTY_LIMIT)):
+            self._utterance.append(UtteranceSign(ev.segment_id, "accepted" if status == "accepted" else "uncertain", top.label,
+                                                 english, top.score, self._cands(res, 5)))
         return msg
 
     def compose(self, utterance_id: int, signs: list[UtteranceSign]) -> dict:

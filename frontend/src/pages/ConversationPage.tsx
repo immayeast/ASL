@@ -1,0 +1,475 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { FloatingWords, HandOverlay, RoundButton } from '../components/call'
+import { SignPlayer } from '../components/SignPlayer'
+import { Button } from '../components/ui'
+import { useConversation, type ChatTurn } from '../hooks/useConversation'
+import { useNow } from '../hooks/useNow'
+import { useSpeech } from '../hooks/useSpeech'
+import { elapsed, pct } from '../lib/format'
+import type { AgentReply, ReplyMode, UnderstoodWord } from '../types/api'
+
+const CAPTION_MS = 12_000 // how long the latest exchange stays on screen
+const HINT_MS = 5_000
+
+/** The word being fixed: which utterance and which sign in it. */
+type FixTarget = { utteranceId: number; segmentId: number }
+type YouTurn = Extract<ChatTurn, { who: 'you' }>
+
+const unsure = (w: UnderstoodWord) => w.source === 'best_guess' || w.source === 'chosen_from_context' || w.source === 'left_out'
+
+/** What you signed, word by word. Words the agent was unsure of are underlined; tap any word to fix it. */
+function Words({ turn, fixing, onPick, dark = true }: { turn: YouTurn; fixing: FixTarget | null; onPick: (t: FixTarget) => void; dark?: boolean }) {
+  if (!turn.words?.length || turn.utteranceId === undefined) return <>{turn.text}</>
+  const uid = turn.utteranceId
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+      {turn.words.map((w) => {
+        const active = fixing?.utteranceId === uid && fixing.segmentId === w.segment_id
+        return (
+          <button
+            key={w.segment_id}
+            type="button"
+            onClick={() => onPick({ utteranceId: uid, segmentId: w.segment_id })}
+            aria-pressed={active}
+            aria-label={`Fix “${w.english ?? 'left out sign'}”`}
+            className={`rounded-md px-1 ${active ? (dark ? 'bg-white text-black' : 'bg-black/80 text-white') : 'hover:bg-white/20'} ${
+              unsure(w) ? 'underline decoration-amber-300 decoration-dotted decoration-2 underline-offset-4' : ''
+            } ${w.label === null ? 'opacity-60' : ''}`}
+          >
+            {w.english ?? '…'}
+          </button>
+        )
+      })}
+    </span>
+  )
+}
+
+/** Alternatives for the word being fixed, plus typing it in or removing it. */
+function FixBar({ word, onFix, onType, onSpell, onClose }: { word: UnderstoodWord; onFix: (fix: { label: string; english: string } | null) => void; onType: () => void; onSpell?: () => void; onClose: () => void }) {
+  const alts = (word.alternatives ?? []).filter((a) => a.label !== word.label)
+  return (
+    <div role="group" aria-label={`Fix “${word.english ?? 'left out sign'}”`} className="flex max-w-[min(94%,44rem)] flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/55 px-3 py-2 backdrop-blur-md">
+      <span className="text-sm opacity-75">{alts.length ? 'It was' : 'Fix it'}</span>
+      {alts.map((a) => (
+        <button key={a.label} type="button" onClick={() => onFix(a)} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">
+          {a.english}
+        </button>
+      ))}
+      {onSpell && <button type="button" onClick={onSpell} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Spell it</button>}
+      <button type="button" onClick={onType} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Type it</button>
+      {word.label !== null && (
+        <button type="button" onClick={() => onFix(null)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Remove</button>
+      )}
+      <button type="button" onClick={onClose} aria-label="Close" className="rounded-full px-2 py-1 text-sm opacity-70 hover:opacity-100">✕</button>
+    </div>
+  )
+}
+
+/** Other readings of what you signed; tap one and the agent answers that instead. */
+function Readings({ readings, onPick, dark = true }: { readings?: string[]; onPick?: (index: number) => void; dark?: boolean }) {
+  if (!readings?.length) return null
+  return (
+    <span role="group" aria-label="Other readings" className="flex flex-wrap items-center justify-center gap-1.5 text-sm">
+      <span className="opacity-60">or</span>
+      {readings.map((r, i) => (
+        <button
+          key={r}
+          type="button"
+          disabled={!onPick}
+          onClick={() => onPick?.(i)}
+          className={`rounded-full px-3 py-1 ${dark ? 'bg-white/15 hover:bg-white/25' : 'bg-black/10 hover:bg-black/20'} disabled:cursor-default`}
+        >
+          {r}
+        </button>
+      ))}
+    </span>
+  )
+}
+
+const FACE_LABEL = { raised: 'eyebrows up: yes/no question', lowered: 'eyebrows down: wh-question' } as const
+
+const HOW_LABEL = { signed: 'signed', typed: 'typed', picked: 'tapped', spelled: 'fingerspelled' } as const
+
+const TOOL_LABEL: Record<string, string> = {
+  remember: 'remembered',
+  lookup_signs: 'checked signs',
+  reply: 'replied',
+}
+
+function HowItDecided({ reply }: { reply: AgentReply }) {
+  if (reply.kind === 'greeting') return null
+  return (
+    <p className="flex flex-wrap items-center gap-1 text-[11px] opacity-70">
+      {reply.steps.map((s, i) => (
+        <span key={i} title={s.summary} className={`rounded-full px-2 py-0.5 ${s.error ? 'bg-amber-400/20 text-amber-200' : 'bg-white/10'}`}>
+          {s.error ? 'retried' : TOOL_LABEL[s.tool] ?? s.tool}
+        </span>
+      ))}
+      {reply.words.some(unsure) && <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-200">guessed a sign, tap it to fix</span>}
+      <span>{reply.agent === 'rule' ? 'offline replies' : reply.agent.replace('llm:', 'via ')}</span>
+      {reply.fallback_reason && <span title={reply.fallback_reason}>(fallback)</span>}
+      {reply.latency_ms != null && <span title="Time the agent took to answer">{(reply.latency_ms / 1000).toFixed(1)} s</span>}
+    </p>
+  )
+}
+
+function Chat({ turns, onClear, fixing, onPick, onReading }: { turns: ChatTurn[]; onClear: () => void; fixing: FixTarget | null; onPick: (t: FixTarget) => void; onReading?: (utteranceId: number, index: number) => void }) {
+  const end = useRef<HTMLLIElement | null>(null)
+  useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [turns.length])
+  if (turns.length === 0) return <p className="text-sm opacity-70">Your conversation will appear here.</p>
+  return (
+    <div className="space-y-3">
+      <ol aria-label="Conversation" className="space-y-3">
+        {turns.map((t) =>
+          t.who === 'you' ? (
+            <li key={t.id} className="ml-8 space-y-1 text-right">
+              <p className="inline-block rounded-2xl rounded-br-md bg-teal-500/90 px-3.5 py-2 text-sm text-black">
+                {t.how === 'signed' && t.words?.length ? <Words turn={t} fixing={fixing} onPick={onPick} dark={false} /> : t.text}
+              </p>
+              {t.utteranceId !== undefined && (
+                <Readings readings={t.readings} onPick={onReading ? (i) => onReading(t.utteranceId as number, i) : undefined} />
+              )}
+              <p className="text-[11px] opacity-60">
+                {t.how === 'signed' && t.words?.some(unsure) ? 'signed, tap a word to fix it' : HOW_LABEL[t.how]}
+                {t.face && ` · ${FACE_LABEL[t.face.eyebrows]}`}
+              </p>
+            </li>
+          ) : (
+            <li key={t.id} className="mr-8 space-y-1">
+              <p className="inline-block rounded-2xl rounded-bl-md bg-white/15 px-3.5 py-2 text-sm">{t.reply.text}</p>
+              {t.reply.signs.length > 0 && (
+                <p className="text-[11px] uppercase tracking-wide opacity-60">
+                  ASL: {t.reply.signs.map((s) => (s.kind === 'sign' ? s.label.replace(/_/g, '-') : `fs-${s.word}`)).join(' ')}
+                </p>
+              )}
+              <HowItDecided reply={t.reply} />
+            </li>
+          ),
+        )}
+        <li ref={end} aria-hidden="true" />
+      </ol>
+      <Button variant="ghost" onClick={onClear} className="!text-current opacity-80 hover:!bg-white/10">
+        Clear conversation
+      </Button>
+    </div>
+  )
+}
+
+function ModeSwitch({ value, onChange, dark = false }: { value: ReplyMode; onChange: (m: ReplyMode) => void; dark?: boolean }) {
+  const opts: { v: ReplyMode; label: string }[] = [
+    { v: 'words', label: 'Words' },
+    { v: 'asl', label: 'ASL' },
+  ]
+  return (
+    <div role="radiogroup" aria-label="Agent replies in" className={`inline-flex rounded-full p-1 ${dark ? 'bg-white/15 backdrop-blur-md' : 'bg-stone-100'}`}>
+      {opts.map((o) => (
+        <button
+          key={o.v}
+          type="button"
+          role="radio"
+          aria-checked={value === o.v}
+          onClick={() => onChange(o.v)}
+          className={`rounded-full px-3 py-1.5 text-sm font-medium transition-colors sm:px-4 ${
+            value === o.v ? (dark ? 'bg-white text-black' : 'bg-white text-ink shadow-sm') : dark ? 'text-white/80' : 'text-muted'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The agent's side of the call: its avatar, or its reply played as signs. */
+function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | null; mode: ReplyMode; thinking: boolean; speaking: boolean }) {
+  const signing = mode === 'asl' && reply && reply.signs.length > 0 && !thinking
+  return (
+    <section aria-label="ASL Bridge" className="absolute right-3 top-16 flex h-48 w-36 flex-col overflow-hidden rounded-3xl bg-stone-900/85 shadow-2xl ring-1 ring-white/10 backdrop-blur-md sm:right-6 sm:top-20 sm:h-80 sm:w-64">
+      <div className="relative min-h-0 flex-1">
+        {signing ? (
+          <SignPlayer key={`${reply.utterance_id}-${reply.text}`} items={reply.signs} />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-3">
+            <div className="relative">
+              {(thinking || speaking) && <span aria-hidden="true" className="absolute inset-0 animate-ping rounded-full bg-teal-400/30" />}
+              <div className="relative grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-teal-300 to-teal-700 text-2xl shadow-lg sm:h-20 sm:w-20 sm:text-3xl">
+                🤟
+              </div>
+            </div>
+            <p className="text-xs opacity-75" aria-live="polite">{thinking ? 'Thinking…' : speaking ? 'Speaking…' : 'Watching you sign'}</p>
+          </div>
+        )}
+      </div>
+      <p className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-xs">
+        <span className="font-semibold">ASL Bridge</span>
+        <span className="hidden opacity-60 sm:inline">{mode === 'asl' ? 'replies in ASL' : 'replies in words'}</span>
+      </p>
+    </section>
+  )
+}
+
+export function ConversationPage() {
+  const speech = useSpeech()
+  const [voice, setVoice] = useState(true)
+  const [showChat, setShowChat] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [fixing, setFixing] = useState<FixTarget | null>(null)
+  const [typingFix, setTypingFix] = useState(false)
+  const c = useConversation({ speak: speech.speak, voice: voice && speech.supported })
+  const { state, conv, attachVideo, stop, stopSpelling } = c
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null)
+  const videoRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      attachVideo(el)
+      setVideo(el)
+    },
+    [attachVideo],
+  )
+  const on = state.status === 'live' || state.status === 'starting'
+  const now = useNow(on)
+  const agentTurns = conv.turns.filter((t): t is Extract<ChatTurn, { who: 'agent' }> => t.who === 'agent')
+  const lastAgent = agentTurns[agentTurns.length - 1]?.reply ?? null
+  const lastYou = [...conv.turns].reverse().find((t): t is YouTurn => t.who === 'you')
+  const recent = (t?: ChatTurn) => !!t && now - t.at < CAPTION_MS
+  const fixTurn = fixing ? conv.turns.find((t): t is YouTurn => t.who === 'you' && t.utteranceId === fixing.utteranceId) : undefined
+  const fixWord = fixing ? fixTurn?.words?.find((w) => w.segment_id === fixing.segmentId) ?? null : null
+  const hint = conv.hint && now - conv.hint.at < HINT_MS ? conv.hint.text : null
+  const learned = conv.learned && now - conv.learned.at < HINT_MS && conv.learned.after && conv.learned.before !== conv.learned.after ? conv.learned : null
+  const pick = (t: FixTarget) => setFixing((f) => (f && f.utteranceId === t.utteranceId && f.segmentId === t.segmentId ? null : t))
+  const fix = (f: { label: string; english: string } | { text: string } | null) => {
+    if (fixing && c.correct(fixing.utteranceId, fixing.segmentId, f)) {
+      setFixing(null)
+      if (typingFix) {
+        setTyping(false)
+        setTypingFix(false)
+        setDraft('')
+      }
+    }
+  }
+  const top = state.partial?.candidates[0]
+  const thinking = conv.thinking > 0
+  const spelling = conv.spelling
+  const spellFix = () => {
+    if (fixing && c.startSpelling(fixing)) setFixing(null)
+  }
+  const toggleSpell = () => (spelling ? c.stopSpelling() : c.startSpelling())
+  const lastAgentRecent = !!lastAgent && recent(agentTurns[agentTurns.length - 1])
+
+  useEffect(() => {
+    if (!on) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || typing) return
+      if (spelling) stopSpelling(true)
+      else stop()
+    }
+    window.addEventListener('keydown', onKey)
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = ''
+    }
+  }, [on, stop, typing, spelling, stopSpelling])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (typingFix) {
+      if (draft.trim()) fix({ text: draft })
+    } else if (c.sendText(draft)) setDraft('')
+  }
+  const typeFix = () => {
+    setTypingFix(true)
+    setTyping(true)
+    setDraft('')
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Lobby */}
+      <div className="mx-auto max-w-2xl space-y-6 rounded-3xl border border-line bg-white p-6 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-10">
+        <div aria-hidden="true" className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-teal-200 to-teal-600 text-3xl">🤟</div>
+        <div className="space-y-2">
+          <h2 className="text-2xl font-semibold tracking-tight">Talk with ASL Bridge</h2>
+          <p className="text-sm text-muted">
+            A video call with an agent that understands your signs. Sign, pause, and it answers in words and voice, or signs back. When it is not
+            sure what you signed, it answers its best guess and you can tap any word of your caption to fix it. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
+          </p>
+        </div>
+        {state.error && !on && (
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+            {state.error}
+          </p>
+        )}
+        <div className="flex flex-col items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-4 text-sm text-muted">
+            <span className="flex items-center gap-2">
+              Replies in <ModeSwitch value={conv.replyMode} onChange={c.setReplyMode} />
+            </span>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={voice && speech.supported} disabled={!speech.supported} onChange={(e) => setVoice(e.target.checked)} />
+              Speak replies aloud
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={conv.learn} onChange={(e) => c.setLearn(e.target.checked)} />
+              Learn from my corrections
+            </label>
+          </div>
+          <Button variant="primary" onClick={c.start} className="!rounded-full !px-7 !py-3 !text-base">
+            Start conversation
+          </Button>
+        </div>
+        <p className="text-xs text-muted">
+          Camera frames are processed in memory and never stored. Only recognized sign names and your typed text reach the language model. With learning on,
+          a sign you correct is saved on this computer as hand, body and face points (not video) to train the model on your signing.
+        </p>
+      </div>
+      {!on && conv.turns.length > 1 && (
+        <section aria-labelledby="last-conversation" className="mx-auto max-w-2xl rounded-3xl bg-stone-900 p-6 text-white">
+          <h2 id="last-conversation" className="mb-3 text-sm font-semibold uppercase tracking-wide opacity-70">Last conversation</h2>
+          <Chat turns={conv.turns} onClear={c.clear} fixing={null} onPick={() => undefined} />
+        </section>
+      )}
+
+      {/* Call */}
+      {on && (
+        <div role="dialog" aria-modal="true" aria-label="Conversation call" className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
+          <video ref={videoRef} muted playsInline aria-label="Your camera" className="absolute inset-0 h-full w-full object-cover" style={{ transform: 'scaleX(-1)' }} />
+          <HandOverlay points={state.points} signing={state.signing} video={video} />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 to-transparent" />
+
+          <div className="absolute left-0 top-0 flex items-center gap-2 p-4 sm:p-6">
+            <div className="flex items-center gap-2 rounded-full bg-black/40 px-3 py-1.5 text-sm font-medium backdrop-blur-md">
+              <span className={`h-2.5 w-2.5 rounded-full ${state.signing ? 'animate-pulse bg-teal-400' : state.hands ? 'bg-white' : 'bg-stone-500'}`} aria-hidden="true" />
+              {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
+            </div>
+            <span className="rounded-full bg-black/40 px-3 py-1.5 text-sm tabular-nums backdrop-blur-md" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
+            {conv.agent === 'rule' && (
+              <span role="note" title="Add ANTHROPIC_API_KEY or OPENROUTER_API_KEY to backend/.env and restart for a real conversation" className="rounded-full bg-amber-400/90 px-3 py-1.5 text-sm font-medium text-black">
+                Offline: canned replies, no language model connected
+              </span>
+            )}
+          </div>
+
+          <AgentTile reply={lastAgent} mode={conv.replyMode} thinking={thinking} speaking={speech.speaking} />
+
+          {state.error && (
+            <p role="alert" className="absolute left-1/2 top-20 w-[min(90%,32rem)] -translate-x-1/2 rounded-2xl bg-red-600/90 px-4 py-2 text-center text-sm">
+              {state.error}
+            </p>
+          )}
+
+          <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
+            {state.signing && top && (
+              <p className="rounded-full bg-black/40 px-4 py-1 text-base italic backdrop-blur-md">
+                maybe “{top.english}” <span className="opacity-70">{pct(top.score)}</span>
+              </p>
+            )}
+            <FloatingWords signs={state.signs} now={now} />
+            {hint && (
+              <p role="status" className="rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">{hint}</p>
+            )}
+            {learned && (
+              <p role="status" className="rounded-full bg-teal-400/90 px-4 py-1.5 text-sm font-medium text-black">
+                Got it, {learned.after?.replace(/_/g, ' ').toLowerCase()}.{learned.saved_clip ? ' Saved to train on.' : ''}
+              </p>
+            )}
+            {lastYou && (recent(lastYou) || (fixing && fixing.utteranceId === lastYou.utteranceId)) && (
+              <p className="max-w-[min(92%,40rem)] rounded-2xl bg-black/40 px-4 py-1.5 text-base backdrop-blur-md">
+                <span className="opacity-60">You: </span>
+                {lastYou.how === 'signed' ? <Words turn={lastYou} fixing={fixing} onPick={pick} /> : lastYou.text}
+                {lastYou.face && (
+                  <span title={FACE_LABEL[lastYou.face.eyebrows]} className="ml-2 rounded-full bg-white/20 px-2 py-0.5 text-xs">
+                    ? {lastYou.face.eyebrows === 'raised' ? 'brows up' : 'brows down'}
+                  </span>
+                )}
+              </p>
+            )}
+            {lastYou && lastYou.utteranceId !== undefined && !fixing && !thinking && recent(lastYou) && (
+              <Readings readings={lastYou.readings} onPick={(i) => c.pickReading(lastYou.utteranceId as number, i)} />
+            )}
+            {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onSpell={conv.canSpell ? spellFix : undefined} onClose={() => setFixing(null)} />}
+            {spelling && (
+              <div role="status" className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/60 px-4 py-2 backdrop-blur-md">
+                <span className="text-sm opacity-75">{spelling.target ? 'Spell the word' : 'Spelling'}</span>
+                <span className="min-w-[4ch] font-mono text-xl tracking-[0.3em]">{spelling.text.toUpperCase() || '…'}</span>
+                <button type="button" onClick={() => c.stopSpelling()} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">Done</button>
+                <button type="button" onClick={() => c.stopSpelling(true)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Cancel</button>
+              </div>
+            )}
+            {thinking ? (
+              <p className="rounded-2xl bg-black/55 px-5 py-2.5 text-base opacity-80 backdrop-blur-md">
+                ASL Bridge is thinking<span className="animate-pulse">…</span>
+              </p>
+            ) : (
+              lastAgent && lastAgentRecent && (
+                <p aria-live="polite" className="max-w-[min(92%,48rem)] rounded-2xl bg-white/90 px-6 py-3 text-center text-xl font-medium leading-snug text-ink shadow-xl sm:text-2xl">
+                  {lastAgent.text}
+                </p>
+              )
+            )}
+            {!thinking && !spelling && lastAgentRecent && !!lastAgent?.suggestions?.length && (
+              <div role="group" aria-label="Quick replies" className="flex flex-wrap justify-center gap-2">
+                {lastAgent.suggestions.map((s) => (
+                  <button key={s} type="button" onClick={() => c.sendText(s, 'picked')} className="rounded-full bg-black/50 px-4 py-1.5 text-sm backdrop-blur-md hover:bg-black/70">
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {typing && (
+            <form onSubmit={submit} className="absolute inset-x-0 bottom-24 mx-auto flex w-[min(92%,36rem)] gap-2 sm:bottom-28">
+              <input
+                autoFocus
+                aria-label={typingFix ? 'What did you sign?' : 'Type a message'}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return
+                  setTyping(false)
+                  setTypingFix(false)
+                }}
+                placeholder={typingFix ? `What “${fixWord?.english ?? 'that sign'}” really was…` : 'Type instead of signing…'}
+                maxLength={typingFix ? 40 : 500}
+                className="min-w-0 flex-1 rounded-full bg-white/90 px-5 py-3 text-ink placeholder:text-stone-500"
+              />
+              <button type="submit" className="rounded-full bg-teal-400 px-5 font-semibold text-black hover:bg-teal-300">Send</button>
+            </form>
+          )}
+
+          <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-2 px-2 py-5 sm:gap-5 sm:p-6">
+            <ModeSwitch value={conv.replyMode} onChange={c.setReplyMode} dark />
+            <RoundButton label={voice ? 'Voice on' : 'Voice off'} onClick={() => setVoice((v) => !v)} disabled={!speech.supported} pressed={voice}>
+              {voice ? '🔊' : '🔇'}
+            </RoundButton>
+            <RoundButton label="Type instead" onClick={() => { setTyping((v) => !v); setTypingFix(false) }} pressed={typing && !typingFix}>⌨</RoundButton>
+            <RoundButton
+              label={conv.canSpell ? (spelling ? 'Done spelling' : 'Fingerspell') : 'Fingerspelling needs its model (scripts/train_fingerspelling.py)'}
+              onClick={toggleSpell}
+              disabled={!conv.canSpell || state.status !== 'live'}
+              pressed={!!spelling}
+            >
+              <span className="text-sm font-bold">ABC</span>
+            </RoundButton>
+            <RoundButton label="Done signing" onClick={c.endSentence} disabled={state.status !== 'live'}>↵</RoundButton>
+            <RoundButton label="Conversation" onClick={() => setShowChat((v) => !v)} pressed={showChat}>☰</RoundButton>
+            <RoundButton label="End call" onClick={stop} tone="end">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-7 w-7 rotate-[135deg] fill-current">
+                <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" />
+              </svg>
+            </RoundButton>
+          </div>
+
+          {showChat && (
+            <aside aria-label="Conversation history" className="absolute bottom-28 left-4 top-20 w-[min(90%,22rem)] overflow-y-auto rounded-2xl bg-black/75 p-4 backdrop-blur-md sm:left-6">
+              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide opacity-80">Conversation</h2>
+              <Chat turns={conv.turns} onClear={c.clear} fixing={fixing} onPick={pick} onReading={c.pickReading} />
+            </aside>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

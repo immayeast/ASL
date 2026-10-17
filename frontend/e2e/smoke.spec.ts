@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 const clip = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'hands.mp4')
 
 async function interpret(page: import('@playwright/test').Page, scenario: string) {
-  await page.goto('/')
+  await page.goto('/#/interpret')
   await page.getByLabel(/image or short video/i).setInputFiles(clip)
   await expect(page.getByLabel('Selected video preview')).toBeVisible()
   await page.getByLabel('Demo scenario').selectOption(scenario)

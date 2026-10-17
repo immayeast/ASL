@@ -218,3 +218,81 @@ export type LiveMessage =
   | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean }
   | LiveSentence
   | { type: 'error'; code: string; message: string; fatal?: boolean }
+
+// ---------------------------------------------------------------- conversation (WebSocket /api/conversation)
+export type ReplyMode = 'asl' | 'words'
+
+export type SignPlanItem =
+  | { kind: 'sign'; label: string; english: string; hint: string | null; has_reference: boolean }
+  | { kind: 'fingerspell'; word: string; letters: string[] }
+
+/** One word of what the agent understood. Uncertain words carry the recognizer's other readings so the signer can
+ * tap to fix them; label null means the agent left that sign out. */
+export interface UnderstoodWord {
+  segment_id: number
+  label: string | null
+  english: string | null
+  source: 'recognized' | 'confirmed' | 'best_guess' | 'chosen_from_context' | 'left_out'
+  status?: 'accepted' | 'uncertain'
+  alternatives?: { label: string; english: string }[]
+}
+
+export interface AgentReply {
+  type: 'agent_reply'
+  utterance_id: number
+  /** missed: nothing in the utterance was readable; a hint under the captions, not a turn of the conversation */
+  kind: 'greeting' | 'reply' | 'clarify' | 'missed'
+  text: string
+  gloss: string[]
+  signs: SignPlanItem[]
+  agent: string
+  understood: string | null
+  words: UnderstoodWord[]
+  options: { label: string; english: string }[]
+  steps: { tool: string; summary: string; error?: boolean }[]
+  confidence: 'clear' | 'partial' | 'unclear' | 'typed' | 'confirmed' | null
+  /** other ways to read what was signed; tapping one sends {type: 'reading', utterance_id, index} */
+  readings?: string[]
+  /** short things the signer might say next; tapping one sends it as a message */
+  suggestions?: string[]
+  /** what the signer's eyebrows did: raised marks a yes/no question, lowered a wh-question */
+  face?: { eyebrows: 'raised' | 'lowered'; question: 'yes/no' | 'wh' } | null
+  fallback_reason: string | null
+  latency_ms: number | null
+}
+
+export type ConversationMessage =
+  | AgentReply
+  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' }
+  | { type: 'settings'; reply_mode: ReplyMode; learn?: boolean }
+  | LearnedMessage
+  | SpellingMessage
+
+/** Fingerspelling: on while letters are being read (text is the reading so far), then off with the result. */
+export interface SpellingMessage {
+  type: 'spelling'
+  on: boolean
+  text: string
+  confidence?: number
+  target: { utterance_id: number; segment_id: number } | null
+}
+
+/** Acknowledges a correction: what the word was read as, what the signer said it was, and whether its landmarks
+ * were saved as a training clip. */
+export interface LearnedMessage {
+  type: 'learned'
+  utterance_id: number
+  segment_id: number
+  before: string | null
+  after: string | null
+  saved_clip: boolean
+  learning: { corrections: number; confirmed: number; saved_clips: number } | null
+}
+
+/** A reference recording of one sign: 2D landmarks per frame, from the signer's point of view. */
+export interface SignReference {
+  label: string
+  fps: number
+  source?: string
+  frames: { hands: { left?: number[][] | null; right?: number[][] | null }; pose: number[][] | null }[]
+}

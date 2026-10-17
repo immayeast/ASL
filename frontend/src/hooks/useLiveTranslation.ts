@@ -80,26 +80,30 @@ export interface LiveOptions {
   speechMode: SpeechMode
   speak: (text: string) => void
   createSocket?: (url: string) => WebSocket
+  /** WebSocket path: /api/live (captions) or /api/conversation (talk with the agent). */
+  path?: string
+  /** Called with every message, for callers that handle message types beyond live captions. */
+  onAnyMessage?: (msg: { type: string }, at: number) => void
 }
 
 const MAX_IN_FLIGHT = 2
 
-function liveUrl() {
+function liveUrl(path: string) {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${window.location.host}/api/live`
+  return `${proto}://${window.location.host}${path}`
 }
 
-export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, createSocket }: LiveOptions) {
+export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, createSocket, path = '/api/live', onAnyMessage }: LiveOptions) {
   const [state, dispatch] = useReducer(liveReducer, initialLiveState)
   const videoEl = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
   const timerRef = useRef<number | null>(null)
   const inFlight = useRef(0)
-  const speechRef = useRef({ speechMode, speak })
+  const speechRef = useRef({ speechMode, speak, onAnyMessage })
   useEffect(() => {
-    speechRef.current = { speechMode, speak }
-  }, [speechMode, speak])
+    speechRef.current = { speechMode, speak, onAnyMessage }
+  }, [speechMode, speak, onAnyMessage])
 
   const teardown = useCallback(() => {
     if (timerRef.current !== null) window.clearInterval(timerRef.current)
@@ -152,8 +156,10 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
 
   const onMessage = useCallback((msg: LiveMessage) => {
     if (msg.type === 'tracking' || msg.type === 'error') inFlight.current = Math.max(0, inFlight.current - 1)
-    dispatch({ type: 'message', msg, at: Date.now() })
-    const { speechMode: mode, speak: say } = speechRef.current
+    const at = Date.now()
+    dispatch({ type: 'message', msg, at })
+    const { speechMode: mode, speak: say, onAnyMessage: onAny } = speechRef.current
+    onAny?.(msg, at)
     if (mode === 'signs' && msg.type === 'sign' && msg.status === 'accepted' && msg.english) say(msg.english)
     if (mode === 'sentences' && msg.type === 'sentence' && msg.text) say(msg.text)
   }, [])
@@ -182,7 +188,7 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
       videoEl.current.srcObject = stream
       await videoEl.current.play().catch(() => undefined)
     }
-    const ws = (createSocket ?? ((u: string) => new WebSocket(u)))(liveUrl())
+    const ws = (createSocket ?? ((u: string) => new WebSocket(u)))(liveUrl(path))
     ws.binaryType = 'arraybuffer'
     socketRef.current = ws
     ws.onmessage = (ev) => {
@@ -204,7 +210,7 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
     }
     const canvas = document.createElement('canvas')
     timerRef.current = window.setInterval(() => sendFrame(canvas), Math.round(1000 / fps))
-  }, [createSocket, fps, onMessage, sendFrame, teardown])
+  }, [createSocket, fps, onMessage, path, sendFrame, teardown])
 
   const endSentence = useCallback(() => {
     const ws = socketRef.current
@@ -212,6 +218,14 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
   }, [])
 
   const clear = useCallback(() => dispatch({ type: 'clear' }), [])
+
+  /** Send a JSON message on the open socket; returns false when there is no live connection. */
+  const send = useCallback((msg: Record<string, unknown>) => {
+    const ws = socketRef.current
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    ws.send(JSON.stringify(msg))
+    return true
+  }, [])
 
   useEffect(() => teardown, [teardown])
 
@@ -223,5 +237,5 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
     }
   }, [])
 
-  return { state, start, stop, endSentence, clear, attachVideo }
+  return { state, start, stop, endSentence, clear, attachVideo, send }
 }

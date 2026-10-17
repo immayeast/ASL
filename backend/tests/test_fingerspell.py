@@ -1,0 +1,49 @@
+import numpy as np
+
+from app.vision import fingerspell as F
+
+
+def _spelling(rng, frames=12, left=False):
+    hol = np.full((frames, 543, 2), np.nan, np.float32)
+    hand = 0.6 + rng.normal(0, 0.03, (frames, 21, 2))
+    if left:
+        hand[..., 0] = 1.0 - hand[..., 0]
+    hol[:, slice(468, 489) if left else slice(522, 543)] = hand
+    hol[:, 489] = (0.5, 0.3)  # nose
+    hol[:, 500], hol[:, 501] = (0.65, 0.5), (0.35, 0.5)  # shoulders
+    return hol
+
+
+def test_left_and_right_handed_spelling_look_the_same():
+    rng = np.random.default_rng(0)
+    right = _spelling(rng)
+    left = right.copy()
+    left[:, 468:489], left[:, 522:543] = right[:, 522:543], np.nan
+    left[..., 0] = 1.0 - left[..., 0]
+    a = F.features(F.raw_from_holistic(right))
+    b = F.features(F.raw_from_holistic(left))
+    assert a.shape == (12, F.N_FEATURES)
+    assert np.allclose(a, b, atol=1e-5)
+    assert a[:, -1].all()  # the hand is seen
+
+
+def test_frames_without_a_hand_are_zero():
+    hol = _spelling(np.random.default_rng(1))
+    hol[3, 522:543] = np.nan
+    f = F.features(F.raw_from_holistic(hol))
+    assert not f[3].any() and np.isfinite(f).all()
+
+
+def test_greedy_decode_merges_repeats_and_keeps_blank_separated_letters():
+    chars = list("abl")
+    path = [1, 1, 0, 3, 3, 0, 3, 2]  # a a _ l l _ l b -> "allb"
+    logits = np.full((len(path), 4), -5.0, np.float32)
+    logits[np.arange(len(path)), path] = 5.0
+    text, conf = F.greedy_decode(logits, chars)
+    assert text == "allb" and conf > 0.9
+
+
+def test_reader_without_a_model_reads_nothing(tmp_path):
+    r = F.FingerspellReader(tmp_path)
+    assert not r.available
+    assert r.read(_spelling(np.random.default_rng(2))) == ("", 0.0)

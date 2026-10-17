@@ -25,6 +25,7 @@ class FrameLandmarks:
     hands: list[HandObservation] = field(default_factory=list)
     pose: np.ndarray | None = None  # (33, 3) or None
     detection_confidence: float = 0.5  # threshold used when this frame was processed
+    face: np.ndarray | None = None  # (478, 3) face mesh, only where a recognizer needs lip points
 
 
 class FrameDetector(Protocol):

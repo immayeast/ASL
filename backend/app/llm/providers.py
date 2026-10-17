@@ -35,6 +35,14 @@ class ProviderError(RuntimeError):
     pass
 
 
+class NoToolCall(ProviderError):
+    """The model answered in text instead of calling a tool; the caller can ask again."""
+
+    def __init__(self, text: str = ""):
+        super().__init__("model did not call a tool")
+        self.text = text
+
+
 class LLMProvider:
     name: str
     model: str
@@ -78,7 +86,7 @@ class AnthropicProvider(LLMProvider):
         text = " ".join(b.text for b in resp.content if b.type == "text").strip()
         calls = [b for b in resp.content if b.type == "tool_use"]
         if not calls:
-            raise ProviderError("model did not call a tool")
+            raise NoToolCall(text)
         usage = {"input_tokens": resp.usage.input_tokens, "output_tokens": resp.usage.output_tokens}
         return ToolCall(calls[0].name, dict(calls[0].input), text, resp.model, usage)
 
@@ -115,7 +123,7 @@ class OpenRouterProvider(LLMProvider):
             raise ProviderError(f"unexpected response: {str(data)[:300]}") from e
         calls = msg.get("tool_calls") or []
         if not calls:
-            raise ProviderError("model did not call a tool")
+            raise NoToolCall((msg.get("content") or "").strip())
         fn = calls[0]["function"]
         try:
             args = json.loads(fn.get("arguments") or "{}")
@@ -124,7 +132,12 @@ class OpenRouterProvider(LLMProvider):
         return ToolCall(fn["name"], args, (msg.get("content") or "").strip(), data.get("model", self.model), data.get("usage") or {})
 
 
-def build_provider(settings: Settings) -> LLMProvider | None:
+def build_provider(settings: Settings, conversation: bool = False) -> LLMProvider | None:
+    """The configured provider; ``conversation`` picks the conversation agent's model when one is set."""
+    if conversation:
+        settings = settings.model_copy(update={
+            "anthropic_model": settings.conversation_anthropic_model or settings.anthropic_model,
+            "openrouter_model": settings.conversation_openrouter_model or settings.openrouter_model})
     choice = settings.llm_provider
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()

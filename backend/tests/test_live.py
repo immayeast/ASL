@@ -16,7 +16,7 @@ from app.llm.providers import ProviderError, ToolCall
 from app.main import create_app
 from app.models.schemas import Candidate, RecognitionResult
 from app.services.live import LiveInputError, LiveTranslator, decode_frame_packet, judge, segment_context
-from app.vision.streaming import StreamFrame, StreamSegmenter
+from app.vision.streaming import SegmenterConfig, SegmentEvent, StreamFrame, StreamSegmenter
 from app.vision.types import FrameLandmarks, HandObservation
 
 
@@ -55,6 +55,23 @@ def test_segmenter_ignores_resting_hands_and_empty_frames():
         hands = [S._rest_hand(signer, rng, 0.003)] if i < 60 else []
         events += seg.push(StreamFrame(i * 33.3, FrameLandmarks(i, i * 33.3, hands)))
     assert events == [] and seg.state == "idle"
+
+
+def test_segmenter_can_open_a_sign_when_a_hand_comes_into_view():
+    rng = np.random.default_rng(0)
+    signer = S.make_signer("R", rng)
+    still = [S._rest_hand(signer, rng, 0.003)]
+    for gap, expect in ((0.0, "idle"), (300.0, "signing")):
+        seg = StreamSegmenter(SegmenterConfig(hand_entry_gap_ms=gap))
+        for i in range(12):  # no hands, then a still hand appears
+            seg.push(StreamFrame(i * 33.3, FrameLandmarks(i, i * 33.3, still if i >= 10 else [])))
+        assert seg.state == expect
+    # a hand that only flickers out briefly does not reopen a sign
+    seg = StreamSegmenter(SegmenterConfig(hand_entry_gap_ms=300.0))
+    seg.push(StreamFrame(0.0, FrameLandmarks(0, 0.0, still)))
+    seg.state = "idle"
+    seg.push(StreamFrame(33.3, FrameLandmarks(1, 33.3, [])))
+    assert seg.push(StreamFrame(66.6, FrameLandmarks(2, 66.6, still))) == [] and seg.state == "idle"
 
 
 def test_flush_closes_open_sign_and_ends_utterance():
@@ -275,3 +292,40 @@ def test_websocket_rejects_foreign_origin_and_limits_streams(app):
             with c.websocket_connect("/api/live") as third:
                 assert third.receive_json()["code"] == "busy"
 
+
+
+class HalvesRecognizer(FakeRecognizer):
+    """Reads which sign each frame belongs to from its pose (0 = BOOK, 1 = DRINK); a window holding both is read
+    as the majority sign, with less confidence."""
+
+    name = "sign_transformer"
+
+    def recognize(self, ctx, segment, *, mirrored, sampling, attempt_id):
+        share = float(np.mean([fl.pose[0, 0] for fl in ctx.track.values()]))
+        mixed = min(share, 1 - share)
+        first, second = ("DRINK", "BOOK") if share > 0.5 else ("BOOK", "DRINK")
+        cands = [Candidate(label=first, score=0.9 - 1.2 * mixed), Candidate(label=second, score=0.05 + 0.5 * mixed)]
+        return RecognitionResult(attempt_id=attempt_id, method=self.name, candidate_signs=cands, model_version="fake",
+                                 calibrated=True, novelty=0.1, segment=[segment.start, segment.end], mirrored=mirrored, sampling=sampling)
+
+
+def test_two_signs_without_a_pause_are_split_where_the_hands_slow_down(settings):
+    tr = LiveTranslator(settings, {"signs": [], "by_label": {}}, {"sign_transformer": HalvesRecognizer({})})
+    hand = [HandObservation(np.full((21, 3), 0.5, np.float32), "Right", 0.9)]
+
+    def frames(which):  # 12 fps; BOOK for 0.8 s, then DRINK for 0.8 s, slowest at the change
+        out = []
+        for k, w in enumerate(which):
+            pose = np.full((33, 3), float(w), np.float32)
+            out.append(StreamFrame(k * 83.0, FrameLandmarks(k, k * 83.0, hand, pose), activity=abs(k - len(which) / 2) + 1))
+        return out
+
+    both = SegmentEvent("closed", 7, frames([0] * 10 + [1] * 10), "hold")
+    parts = tr._split(both)
+    assert [p.segment_id for p in parts][0] == 7 and len(parts) == 2 and parts[1].segment_id != 7
+    assert [len(p.frames) for p in parts] == [10, 10]
+    assert [tr._recognize(p.frames, False).candidate_signs[0].label for p in parts] == ["BOOK", "DRINK"]
+    one = SegmentEvent("closed", 8, frames([0] * 20), "hold")
+    assert tr._split(one) == [one]  # one sign: the whole is read best
+    short = SegmentEvent("closed", 9, frames([0] * 5 + [1] * 5), "hold")
+    assert tr._split(short) == [short]  # too short to hold two signs

@@ -41,6 +41,21 @@ class Settings(BaseSettings):
     # Live translation (WebSocket /api/live)
     live_max_sessions: int = 2  # concurrent live streams; each runs MediaPipe on every frame
     live_max_frame_bytes: int = 1_500_000
+    live_hand_confidence: float = 0.35  # MediaPipe hand detection/presence threshold for live video (0.5 lost a few WLASL signs)
+    live_face_landmarks: bool = True  # lip points for the pretrained sign model; only computed on frames with a hand
+    # The pretrained model's 250 signs come from a children's vocabulary app. Signs outside its everyday
+    # conversation core (sign_model.CORE_SIGNS) get this prior weight; 1.0 treats all 250 alike.
+    sign_other_weight: float = 0.1
+    # Our own trained model is surer of itself, so it needs a lighter hand: on WLASL 0.3 kept everyday signs at 76% top-1
+    # (same as 0.1) and lifted the others from 61% to 72%.
+    sign_other_weight_trained: float = 0.3
+    sign_crops: bool = True  # also score each sign trimmed at its start and end, and average (sign_model._probs)
+
+    # Conversation mode (WebSocket /api/conversation)
+    # corrections the signer makes adjust later guesses, and (when they leave "learn" on) save that sign's landmarks
+    # as a training clip in personal_dir for scripts/train_sign_model.py
+    learn_from_corrections: bool = True
+    conversation_max_steps: int = 3  # LLM calls per turn: normally one reply; more only to fix a rejected call
 
     # Agent / harness limits
     agent_max_iterations: int = 5
@@ -53,6 +68,10 @@ class Settings(BaseSettings):
     llm_provider: Literal["auto", "anthropic", "openrouter", "rule"] = "auto"
     anthropic_model: str = "claude-opus-5-5"
     openrouter_model: str = "anthropic/claude-opus-5.5"
+    # The conversation agent answers someone waiting on a live call; set these to a faster model for it (for example
+    # claude-haiku-5-5 / anthropic/claude-haiku-5.5). Empty = the planner's model above.
+    conversation_anthropic_model: str = ""
+    conversation_openrouter_model: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     llm_timeout_s: float = 45.0
 
@@ -71,6 +90,20 @@ class Settings(BaseSettings):
     @property
     def model_dir(self) -> Path:
         return self.data_dir / "models"
+
+    @property
+    def sign_refs_dir(self) -> Path:
+        """Reference landmark recordings the agent's ASL replies are animated from (scripts/export_sign_refs.py)."""
+        return self.data_dir / "sign_refs"
+
+    @property
+    def personal_dir(self) -> Path:
+        return self.data_dir / "personal"
+
+    @property
+    def sign_model_dir(self) -> Path:
+        """The pretrained 250-sign model (scripts/download_sign_model.py)."""
+        return self.assets_dir / "sign_model"
 
     @property
     def mediapipe_dir(self) -> Path:
