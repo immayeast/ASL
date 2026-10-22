@@ -63,6 +63,11 @@ class InterpretationService:
         self.vocab = load_vocabulary(str(settings.vocabulary_path))
         self.provider = build_provider(settings)
         self.conversation_provider = build_provider(settings, conversation=True)
+        if self.provider is None:
+            log.warning("No LLM API key found (ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY): "
+                        "the agent uses the local rule planner and rule-based replies")
+        else:
+            log.info("Agent LLM: %s (%s)", self.provider.name, self.provider.model)
         self._threads: dict[str, threading.Thread] = {}
         self._run_slots = threading.Semaphore(2)
         self._lock = threading.Lock()

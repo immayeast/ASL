@@ -22,8 +22,8 @@ I LOVE YOU (`backend/app/vision/vocabulary.json`).
 5. The result is shown as text, can be read aloud, and can be rated. Raw media is deleted after processing unless
    the user opts in.
 
-The planner is a local rule policy by default. Optionally an LLM (Anthropic directly, or any tool-calling model via
-OpenRouter) chooses among the actions the harness permits. It receives only a short text summary of the evidence,
+The planner is a local rule policy by default. Optionally an LLM (Anthropic directly, OpenAI directly, or any tool-calling
+model via OpenRouter) chooses among the actions the harness permits. It receives only a short text summary of the evidence,
 never video, images or landmarks, and it cannot override the acceptance policy.
 
 Details: [docs/architecture.md](docs/architecture.md) (with diagram) and a real trace in
@@ -202,11 +202,11 @@ conversation agent instead of the sentence composer.
 
 - **It keeps the conversation.** Each turn sees the recent exchange and facts it chose to remember about you (for
   example your name), so it can answer follow-ups.
-- **It answers in one call.** With an LLM configured (Anthropic or OpenRouter), the agent answers with a single
+- **It answers in one call.** With an LLM configured (Anthropic, OpenAI or OpenRouter), the agent answers with a single
   `reply` call that also carries any facts to remember (`lookup_signs` is offered only for vocabularies too large to
   list). The chat panel shows how long each answer took. For quicker answers, give the conversation a faster
   model than the planner: `ASL_CONVERSATION_ANTHROPIC_MODEL=claude-haiku-5-5` (or
-  `ASL_CONVERSATION_OPENROUTER_MODEL=anthropic/claude-haiku-5.5`).
+  `ASL_CONVERSATION_OPENAI_MODEL=...` or `ASL_CONVERSATION_OPENROUTER_MODEL=anthropic/claude-haiku-5.5`).
   Every call is validated (it cannot change a sign the recognizer accepted, and can only pick the
   recognizer's own candidates); a rejected call is fed back so it can correct itself. The chat panel shows what it did.
 - **It infers unclear signs from context.** For each sign it gets the recognizer's top five guesses with
@@ -242,7 +242,7 @@ conversation agent instead of the sentence composer.
 - **Its vocabulary is the model's.** With the trained model installed, the agent understands and can sign back
   every sign the model knows (366), not only the app's small hand-written vocabulary.
 
-A real conversation needs a language model: set `ANTHROPIC_API_KEY` (or `OPENROUTER_API_KEY`) in `backend/.env`.
+A real conversation needs a language model: set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY` or `OPENROUTER_API_KEY`) in `.env`.
 Without one the call shows "Offline" and the agent works from a small phrase table, taking the recognizer's top guess
 for uncertain signs. Only sign labels, scores and typed text are sent to the LLM.
 
@@ -283,8 +283,16 @@ OPENROUTER_API_KEY=...                       # from https://openrouter.ai/keys
 ASL_OPENROUTER_MODEL=anthropic/claude-opus-5.5   # any model with tool calling
 ```
 
-Or Anthropic directly with `ASL_LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. With `auto` (the default) the app
-uses whichever key is present, else the rule planner. The active planner and what data it receives are shown on the About page. If the LLM fails or picks a non-permitted action, the harness falls back to the
+Or Anthropic directly with `ASL_LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`, or OpenAI directly:
+
+```bash
+ASL_LLM_PROVIDER=openai
+OPENAI_API_KEY=...                           # from https://platform.openai.com/api-keys
+ASL_OPENAI_MODEL=gpt-5                       # the exact model ID from your OpenAI account; needs tool calling
+```
+
+With `auto` (the default) the app uses the first key it finds (Anthropic, then OpenAI, then OpenRouter), else the
+rule planner, and shows a banner saying replies are rule-based. Restart the backend after changing `.env`. The active planner and what data it receives are shown on the About page. If the LLM fails or picks a non-permitted action, the harness falls back to the
 rule planner and records why in the trace.
 
 ## Tests
