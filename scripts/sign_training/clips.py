@@ -63,14 +63,27 @@ def default_targets() -> set[str]:
     return set(M.SIGNS) | {norm(s) for s in EXTRA_SIGNS}
 
 
+_HAND_KEEP = np.isin(KEEP, np.concatenate((M.LEFT_HAND, M.RIGHT_HAND)))
+
+
 def compact(holistic: np.ndarray) -> np.ndarray:
-    """(T, 543, 2) Holistic frames -> (T, len(KEEP), 2) float16, NaN where not detected."""
-    return holistic[:, KEEP].astype(np.float16)
+    """(T, 543, 3) Holistic frames -> (T, len(KEEP), 3) float16, NaN where not detected. Only the hands keep z (as
+    the app does, see sign_model.holistic_frame)."""
+    clip = holistic[:, KEEP].astype(np.float16)
+    if clip.shape[-1] > 2:
+        clip[:, ~_HAND_KEEP, 2:] = np.nan
+    return clip
+
+
+def has_depth(clip: np.ndarray) -> bool:
+    """Whether a stored clip has hand z (clips extracted before body-v3 have x/y only)."""
+    return clip.ndim == 3 and clip.shape[-1] >= 3
 
 
 def expand(clip: np.ndarray) -> np.ndarray:
-    out = np.full((len(clip), M.N_HOLISTIC, 2), np.nan, np.float32)
-    out[:, KEEP] = clip.astype(np.float32)
+    """A stored clip -> (T, 543, 3) Holistic frames; z is NaN for clips without depth."""
+    out = np.full((len(clip), M.N_HOLISTIC, 3), np.nan, np.float32)
+    out[:, KEEP, :clip.shape[-1]] = clip[..., :3].astype(np.float32)
     return out
 
 

@@ -129,7 +129,7 @@ def test_live_prefers_the_pretrained_model_and_keeps_low_confidence_signs_for_th
     rows = (settings.personal_dir / "train.csv").read_text().splitlines()
     assert rows[0] == "file,sign,signer" and rows[1].endswith(",drink,me")
     clip = np.load(settings.personal_dir / "train" / rows[1].split(",")[0])
-    assert clip.dtype == np.float16 and clip.shape[1:] == (len(M.STORED_POINTS), 2) and not np.isnan(clip).all()
+    assert clip.dtype == np.float16 and clip.shape[1:] == (len(M.STORED_POINTS), 3) and not np.isnan(clip).all()  # x, y, hand z
     # confirming the same word only learns, and turning learning off stops saving clips
     assert conv.correction({"utterance_id": reply["utterance_id"], "segment_id": seg, "label": "WATER"})[0] is None
     conv.set_reply_mode({"learn": False})
@@ -256,3 +256,104 @@ def test_model_trained_on_body_input_reads_body_windows(settings, vocab, tmp_pat
     ctx = MediaContext(kind="video", fps=30, n_frames=20, width=0, height=0, detector=None, track=track)
     res = rec.recognize(ctx, Segment(0, 19, 0, 1), mirrored=False, sampling="uniform", attempt_id="a")
     assert res.candidate_signs[0].label == "NAME" and len(res.candidate_signs) == 3
+
+
+# ---------------------------------------------------------------- body-v3
+def _open_hand(wrist=(0.5, 0.5), size=0.04, tip_z=0.0):
+    """(21, 3) a flat open hand pointing up from ``wrist``; ``tip_z`` moves the index finger's last two joints
+    toward (negative) or away from the camera, which x/y cannot show."""
+    lm = np.zeros((21, 3), np.float32)
+    for f, dx in enumerate((-1.2, -0.5, 0.0, 0.5, 1.0)):  # thumb .. little finger
+        for j in range(4):
+            lm[1 + 4 * f + j, :2] = (dx * size * (0.6 + 0.25 * j), -size * (1.0 + 0.6 * j))
+    lm[[7, 8], 2] = (tip_z / 2, tip_z)
+    lm[:, :2] += wrist
+    return lm
+
+
+def _scene(n=10, aspect=1.0, hand=None, other=None, face=True):
+    """(n, 543, 3) frames of a signer seen by a camera whose height/width is ``aspect``: positions are given in frame
+    widths, so y is divided by ``aspect`` as MediaPipe's normalized coordinates are."""
+    f = np.full((n, M.N_HOLISTIC, 3), np.nan, np.float32)
+    f[:, M.POSE0 + 11, :2], f[:, M.POSE0 + 12, :2] = (0.65, 0.75), (0.35, 0.75)
+    f[:, M.POSE0, :2] = (0.5, 0.75 - 0.30 / M._POSE_ASPECT)
+    if face:  # cheeks 0.14 apart, forehead to chin 0.14 / 0.8 (MediaPipe's proportions on a frontal face)
+        f[:, [234, 454], :2] = [(0.43, 0.42), (0.57, 0.42)]
+        f[:, 10, :2], f[:, 152, :2] = (0.5, 0.42 - 0.0875), (0.5, 0.42 + 0.0875)
+        f[:, 1, :2] = (0.5, 0.42)
+    f[:, M.LEFT_HAND] = _open_hand((0.6, 0.6)) if hand is None else hand
+    if other is not None:
+        f[:, M.RIGHT_HAND] = other
+    f[..., 1] /= aspect
+    return f
+
+
+def test_body_v3_adds_depth_features_after_body_v2():
+    flat = M.body_window(_scene(face=False), version=3)[0]
+    assert flat.shape == (64, M.BODY3_FEATURES)
+    # with no face to go by the shoulders set the camera shape, here square: the body-v2 part is unchanged
+    assert np.allclose(flat[:, :M.BODY2_FEATURES], M.body_window(_scene(face=False)[..., :2], version=2)[0], atol=1e-5)
+    # a finger bent toward the camera looks the same in x/y but not to body-v3
+    bent = M.body_window(_scene(hand=_open_hand((0.6, 0.6), tip_z=-0.05), face=False), version=3)[0]
+    assert np.allclose(bent[:10, :M.BODY2_FEATURES], flat[:10, :M.BODY2_FEATURES], atol=1e-5)
+    index_bend = M.BODY2_FEATURES + 3  # dominant hand's bend cosines: thumb's 3 first
+    assert flat[0, index_bend + 1] > 0.99 and bent[0, index_bend + 1] < 0.9
+    assert (flat[:10, -2] == 1).all() and (flat[:10, -1] == 0).all()  # depth seen for the dominant hand only
+
+
+def test_body_v3_palm_normal_tells_palm_from_back():
+    palm = _open_hand((0.6, 0.6))
+    back = palm.copy()
+    back[:, 0] = 2 * 0.6 - back[:, 0]  # turned around its pointing axis: outline mirrored, depth flipped
+    back[:, 2] = -back[:, 2]
+    normal = M.BODY2_FEATURES + 15 + 4
+    a = M.body_window(_scene(hand=palm, face=False), version=3)[0][0, normal:normal + 3]
+    b = M.body_window(_scene(hand=back, face=False), version=3)[0][0, normal:normal + 3]
+    assert np.isclose(abs(a[2]), 1.0, atol=1e-3) and np.isclose(a[2], -b[2], atol=1e-3)
+
+
+def test_body_v3_does_not_depend_on_the_camera_shape():
+    land, port = (M.body_window(_scene(aspect=a), version=3)[0] for a in (0.75, 1.78))
+    assert np.allclose(land, port, atol=2e-3)
+    # body-v2 reads the same signer very differently on the two cameras
+    v2 = [M.body_window(_scene(aspect=a)[..., :2], version=2)[0] for a in (0.75, 1.78)]
+    assert np.abs(v2[0] - v2[1]).max() > 0.2
+    assert np.isclose(M._aspect(_scene(aspect=1.78)), 1.78, rtol=0.01)
+    assert np.isclose(M._aspect(_scene(aspect=1.78, face=False)), 1.78, rtol=0.01)  # from the shoulders and nose
+
+
+def test_body_v3_fills_short_hand_dropouts_only():
+    f = _scene(n=12, face=False)
+    f[:, M.LEFT_HAND, 0] += np.linspace(0, 0.11, 12)[:, None]  # the hand moves right
+    short = f.copy()
+    short[4:6, M.LEFT_HAND] = np.nan  # lost for 2 frames
+    filled = M._fill_gaps(short)
+    assert np.allclose(filled[4:6, M.LEFT_HAND], f[4:6, M.LEFT_HAND], atol=1e-6)
+    long = f.copy()
+    long[3:9, M.LEFT_HAND] = np.nan  # 6 frames: a real pause, left alone
+    assert np.isnan(M._fill_gaps(long)[3:9, M.LEFT_HAND]).all()
+    assert M.body_window(short, version=3)[1].sum() == 12 and M.body_window(short, version=2)[1].sum() == 10
+
+
+def test_body_v3_measures_where_the_hands_meet():
+    other = _open_hand((0.42, 0.62))
+    on_palm = _open_hand((0.42, 0.62))
+    on_palm[:, :2] += np.mean(other[M._PALM, :2], axis=0) - on_palm[8, :2]  # index fingertip on the other palm
+    x = M.body_window(_scene(hand=on_palm, other=other, face=False), version=3)[0][0]
+    two = M.BODY2_FEATURES + 2 * M._N_HAND3D
+    assert np.allclose(x[two + 2:two + 4], 0.0, atol=1e-5)  # index tip to the other palm's centre
+    assert (x[-2:] == 1).all()
+
+
+def test_body_v3_reads_clips_without_depth():
+    x, mask, _ = M.body_window(_scene()[..., :2], version=3)
+    assert x.shape == (64, M.BODY3_FEATURES) and mask.sum() == 10 and (x[:10, -2:] == 0).all()
+
+
+def test_holistic_frame_keeps_hand_depth_only():
+    lm = _open_hand(tip_z=-0.03)
+    face = np.full((478, 3), 0.4, np.float32)
+    h = M.holistic_frame(FrameLandmarks(0, 0, [HandObservation(lm, "Right", 0.9)], pose(), 0.5, face))
+    assert h.shape == (M.N_HOLISTIC, 3) and np.isclose(h[M.LEFT_HAND0 + 8, 2], -0.03)
+    assert np.isnan(h[:M.LEFT_HAND0, 2]).all() and np.isnan(h[M.POSE0:M.POSE0 + 33, 2]).all()
+    assert M.to_window(h[None])[0].shape == (64, 66, 2)

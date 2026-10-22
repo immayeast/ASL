@@ -121,9 +121,24 @@ the published model's on the same clips, then installs `backend/assets/sign_mode
 backend to use it, and delete that file (and its `.json`) to go back. Your own clips work too: `--csv clips.csv`
 with columns `path,label,signer,split`. The sign list is in `scripts/sign_training/clips.py`, or pass `--signs file.txt`.
 
-The body model's input is `body-v2` (`--input`): on top of the hands, arms and face it measures each hand from the
-nose, eyes, ears, eyebrows and mouth, reads the eyebrows (raised or pressed down), eyes and mouth as expressions,
-and adds how fast the hands and arms move. `--input body-v1` trains the older layout.
+The body model's input is `body-v3` (`--input`). Like `body-v2` it measures each hand from the nose, eyes, ears,
+eyebrows and mouth, reads the eyebrows (raised or pressed down), eyes and mouth as expressions, and adds how fast the
+hands and arms move. On top of that it uses more of what MediaPipe reports:
+
+* **Hand depth.** MediaPipe gives every hand point a z (its depth relative to the wrist), which earlier inputs threw
+  away. From it come which way the palm faces and the fingers point, how much each finger joint bends, how spread the
+  fingers are and how close the thumb is to each fingertip: palm in and palm out, or a bent and a straight finger
+  seen end on, look the same in x/y.
+* **Hands meeting.** Where the dominant hand is relative to the other palm, for signs like MORE, HELP or SHOE.
+* **Camera shape.** MediaPipe's x is a fraction of the frame's width and y of its height, so the same signer is
+  measured twice as tall on a portrait phone as on a landscape webcam, and the training sets mix both. The frame's
+  shape is estimated from the face (or the shoulders) and undone.
+* **Tracking dropouts.** A hand MediaPipe loses for up to 3 frames during fast movement is filled in between the
+  frames around it, instead of vanishing mid-sign.
+
+Clips extracted before `body-v3` have no hand depth; `extract_sign_clips.py` redoes them when rerun (minutes for
+asl-signs, about as long as the first time for ASL Citizen), and training on them anyway works but learns those clips
+from x/y only. `--input body-v2` or `body-v1` trains the older layouts.
 
 ### Fingerspelling
 
@@ -139,13 +154,15 @@ backend/.venv/bin/python scripts/train_fingerspelling.py --data ~/Downloads/asl-
 
 ### Train overnight
 
-`scripts/train_overnight.sh` does all of it unattended: it converts asl-signs, trains the sign model on every clip
+`scripts/train_overnight.sh` does all of it unattended: it converts asl-signs (and, with `ASL_CITIZEN=<folder>`,
+re-extracts ASL Citizen clips that lack hand depth), trains the sign model on every clip
 folder and your corrections, exports the agent's sign animations and trains the fingerspelling reader, installing
 each model only if it beats the installed one (the replaced one goes to `previous/`). It waits for downloads still
 in progress and logs to `runs/overnight-<date>.log`. On a Mac, keep it awake with:
 
 ```bash
 caffeinate -i scripts/train_overnight.sh    # ASL_SIGNS=... ASL_FINGERSPELLING=... if the zips are not in ~/Downloads
+                                            # ASL_CITIZEN=~/datasets/ASL_Citizen to refresh data/sign_clips too
 ```
 
 Signs you correct during a conversation (see below) are saved in `backend/data/personal/` and the trainer adds them

@@ -86,11 +86,11 @@ def score(frames: list[dict]) -> float:
 
 
 def frames_from_clip(clip: np.ndarray) -> list[dict]:
-    """A stored training clip (T, stored points, 2) -> reference frames, trimmed to the frames with a hand."""
+    """A stored training clip (T, stored points, 2 or 3) -> reference frames, trimmed to the frames with a hand."""
     from app.vision import sign_model as M
 
     hol = np.full((len(clip), M.N_HOLISTIC, 2), np.nan, np.float32)
-    hol[:, M.STORED_POINTS] = clip.astype(np.float32)
+    hol[:, M.STORED_POINTS] = clip[..., :2].astype(np.float32)
     pose_idx = M.POSE0 + np.array(POSE_POINTS)
     frames = []
     for f in hol:

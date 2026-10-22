@@ -39,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
-from sign_training.clips import BACKEND, KEEP, expand, norm  # noqa: E402
+from sign_training.clips import BACKEND, KEEP, expand, has_depth, norm  # noqa: E402
 
 from app.vision import sign_model as M  # noqa: E402
 
@@ -62,7 +62,8 @@ def load_split(root: Path, split: str) -> list[tuple[np.ndarray, str, str]]:
 
 
 def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Random speed, trimming, frame drops, rotation/scale/stretch/shift, hand jitter, and sometimes no face."""
+    """Random speed, trimming, frame drops, rotation/scale/stretch/shift, hand jitter, and sometimes no face. Hand
+    depth (z, when the clip has it) is scaled with x/y and jittered like them."""
     t = len(clip)
     idx = np.arange(0, t, rng.uniform(0.75, 1.33))
     cut = max(1, int(0.15 * len(idx)) + 1)
@@ -71,9 +72,12 @@ def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     idx = idx[rng.random(len(idx)) > 0.1] if len(idx) > 8 else idx
     c = clip[np.clip(np.round(idx).astype(int), 0, t - 1)].copy()
     ang = np.deg2rad(rng.uniform(-12, 12))
-    rot = np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]], np.float32) * rng.uniform(0.85, 1.15)
+    scale = rng.uniform(0.85, 1.15)
+    rot = np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]], np.float32) * scale
     rot[1] *= rng.uniform(0.9, 1.1)  # cameras differ in aspect ratio
-    c = (c - 0.5) @ rot.T + 0.5 + rng.uniform(-0.06, 0.06, 2).astype(np.float32)
+    c[..., :2] = (c[..., :2] - 0.5) @ rot.T + 0.5 + rng.uniform(-0.06, 0.06, 2).astype(np.float32)
+    if c.shape[-1] > 2:
+        c[..., 2] *= scale
     c[:, HAND_COLS] += rng.normal(0, 0.003, c[:, HAND_COLS].shape).astype(np.float32)
     r = rng.random()
     if r < 0.15:
@@ -83,7 +87,7 @@ def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return c
 
 
-BODY_VERSION = 2  # set from --input in main()
+BODY_VERSION = 3  # set from --input in main()
 
 
 def windows(clips, body: bool, rng=None):
@@ -120,8 +124,9 @@ def main(argv=None) -> int:
     ap.add_argument("--clips", type=Path, nargs="+", default=[Path("data/sign_clips")],
                     help="one or more clip folders from scripts/extract_sign_clips.py (e.g. ASL Citizen and asl-signs)")
     ap.add_argument("--arch", choices=("body", "published"), default="body")
-    ap.add_argument("--input", choices=sorted(M.BODY_VERSIONS), default=M.BODY2_INPUT,
-                    help="body model input: body-v2 (default) adds hand-to-face distances, facial expression and movement")
+    ap.add_argument("--input", choices=sorted(M.BODY_VERSIONS), default=M.BODY3_INPUT,
+                    help="body model input: body-v3 (default) adds hand depth, hands touching and camera-shape "
+                         "correction to body-v2's hand-to-face distances, facial expression and movement")
     ap.add_argument("--teacher", type=Path, default=BACKEND / "assets" / "sign_model" / M.MODEL_FILE,
                     help="the published model (TFLite)")
     ap.add_argument("--out", type=Path, default=Path("runs/sign_model"))
@@ -156,6 +161,11 @@ def main(argv=None) -> int:
     train, val, test = ([r for root in args.clips for r in load_split(root, s)] for s in ("train", "val", "test"))
     if not train:
         raise SystemExit(f"No training clips in {' '.join(map(str, args.clips))}. Run scripts/extract_sign_clips.py first.")
+    flat = [r[0] for r in train + val + test]
+    no_depth = sum(not has_depth(c) for c in flat)
+    if body and BODY_VERSION >= 3 and no_depth:
+        print(f"{no_depth} of {len(flat)} clips have no hand depth (extracted before body-v3); the model learns them "
+              "from x/y only. Rerun scripts/extract_sign_clips.py on their folder to add it.")
     if args.personal != "none":
         known = {norm(s): s for s in {r[1] for r in train} | set(M.SIGNS)}
         mine = [(c, known.get(norm(s), norm(s)), "me") for c, s, _ in load_split(Path(args.personal), "train")]
@@ -186,7 +196,7 @@ def main(argv=None) -> int:
     teacher = from_tflite(args.teacher).to(device).eval()
     if body:
         student = SignTransformer(num_classes=len(signs), hidden=256, layers=4, heads=4, ff=512, dropout=0.3,
-                                  n_features=M.BODY2_FEATURES if BODY_VERSION >= 2 else M.BODY_FEATURES)
+                                  n_features=M.FEATURE_SIZES[BODY_VERSION])
     else:
         student = copy.deepcopy(teacher)
         old_head = student.head[1]

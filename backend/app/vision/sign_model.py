@@ -157,16 +157,19 @@ def _slot_hands(fl: FrameLandmarks) -> dict[str, np.ndarray]:
 
 
 def holistic_frame(fl: FrameLandmarks) -> np.ndarray:
-    """(543, 2) x/y in MediaPipe Holistic numbering, NaN where nothing was detected."""
-    out = np.full((N_HOLISTIC, 2), np.nan, np.float32)
+    """(543, 3) x/y/z in MediaPipe Holistic numbering, NaN where nothing was detected. Only the hands keep z (their
+    depth relative to the wrist, which body-v3 reads for palm orientation and finger bends); face and pose z are
+    NaN. Everything else reads x/y only, so (T, 543, 2) arrays work wherever these do."""
+    out = np.full((N_HOLISTIC, 3), np.nan, np.float32)
     face = getattr(fl, "face", None)
     if face is not None and len(face) >= 468:
-        out[FACE0:FACE0 + 468] = face[:468, :2]
+        out[FACE0:FACE0 + 468, :2] = face[:468, :2]
     if fl.pose is not None:
-        out[POSE0:POSE0 + 33] = fl.pose[:33, :2]
+        out[POSE0:POSE0 + 33, :2] = fl.pose[:33, :2]
     for side, lm in _slot_hands(fl).items():
         start = LEFT_HAND0 if side == "left" else RIGHT_HAND0
-        out[start:start + 21] = lm[:, :2]
+        lm = np.asarray(lm, np.float32)
+        out[start:start + 21, :lm.shape[1]] = lm[:, :3]
     return out
 
 
@@ -175,9 +178,10 @@ def _detected(frames: np.ndarray, idxs: np.ndarray) -> np.ndarray:
 
 
 def to_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
-    """(T, 543, 2) Holistic frames -> model window xy (64, 66, 2), mask (64,), and whether the clip was
+    """(T, 543, 2 or 3) Holistic frames -> model window xy (64, 66, 2), mask (64,), and whether the clip was
     mirrored (right-dominant). Keeps only frames where the dominant hand is visible and averages clips longer
     than 64 such frames down in equal chunks, as in training."""
+    frames = frames[..., :2]
     left, right = _detected(frames, LEFT_HAND), _detected(frames, RIGHT_HAND)
     left_dominant = left.sum() >= right.sum()
     clip = frames[left if left_dominant else right][:, COLS_LEFT if left_dominant else COLS_RIGHT]
@@ -200,7 +204,8 @@ def to_window(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
 # is also given relative to its own wrist. Training and the live app both build windows with body_window().
 BODY_INPUT = "body-v1"
 BODY2_INPUT = "body-v2"  # body-v1 plus hand-to-face distances, facial expression and movement (see body_window)
-BODY_VERSIONS = {BODY_INPUT: 1, BODY2_INPUT: 2}
+BODY3_INPUT = "body-v3"  # body-v2 plus hand depth (palm orientation, finger bends), hands touching, camera shape
+BODY_VERSIONS = {BODY_INPUT: 1, BODY2_INPUT: 2, BODY3_INPUT: 3}
 _BROW_R = [46, 53, 52, 65, 55, 70, 63, 105, 66, 107]  # MediaPipe face mesh, signer's right; the next list mirrors it
 _BROW_L = [276, 283, 282, 295, 285, 300, 293, 334, 296, 336]
 _EYE_R = [33, 7, 163, 144, 145, 153, 154, 155, 133, 246, 161, 160, 159, 158, 157, 173]
@@ -225,6 +230,16 @@ _N_ANCHORS = 8
 _N_EXPR = 6
 _ARM_POINTS = [13, 14, 15, 16]  # pose elbows and wrists
 BODY2_FEATURES = BODY_FEATURES + 2 * len(_HAND_KEYS) * _N_ANCHORS * 2 + _N_EXPR + (42 + len(_ARM_POINTS)) * 2
+# body-v3 adds, per hand, what x/y alone cannot tell apart (from MediaPipe's hand z, see _hand3d_features): which way
+# the palm faces and the fingers point, how much each finger joint bends, how spread the fingers are and how close the
+# thumb is to each fingertip; then where the dominant hand is relative to the other one (touching, tapping); and
+# whether depth was there. It also undoes the camera's shape (_aspect) and fills short hand-tracking dropouts
+# (_fill_gaps) before measuring anything.
+_N_HAND3D = 15 + 4 + 3 + 3 + 4
+_N_TWO_HANDS = 5
+BODY3_FEATURES = BODY2_FEATURES + 2 * _N_HAND3D + _N_TWO_HANDS + 2
+FEATURE_SIZES = {1: BODY_FEATURES, 2: BODY2_FEATURES, 3: BODY3_FEATURES}
+MAX_GAP = 3  # frames a hand may be lost for (fast movement, motion blur) and still be filled in between
 # what a training clip keeps per frame (scripts/extract_sign_clips.py and learning from corrections): every point
 # either model reads
 STORED_POINTS = np.unique(np.concatenate((COLS_LEFT, COLS_RIGHT, BODY_POINTS)))
@@ -323,20 +338,108 @@ def _face_features(pts: np.ndarray, dom: np.ndarray, other: np.ndarray) -> np.nd
     return np.concatenate([*rel, 5.0 * expr, 3.0 * vel.reshape(n, -1)], axis=1)
 
 
+# ---------------------------------------------------------------- body-v3: camera shape, dropouts, hand depth
+# MediaPipe gives x as a fraction of the frame's width and y of its height, so the same signer looks twice as tall in
+# a portrait phone video as on a landscape webcam, and the training sets mix both. Faces have nearly the same shape,
+# so a frame's height/width ratio can be read from the face: on MediaPipe's own output, cheek-to-cheek width over
+# forehead-to-chin height (in normalized units) is about 0.8 x height/width for a frontal face, and shoulder width
+# over the nose's height above the shoulders about 1.85 x height/width. Only consistency matters, since training and
+# the app use the same estimate; it varies about 10% between people, against a factor of 2-3 between cameras.
+_FACE_ASPECT, _POSE_ASPECT = 0.80, 1.85
+
+
+def _aspect(frames: np.ndarray) -> float:
+    """Estimated frame height / width of a clip (1.0 when there is neither a face nor shoulders to go by)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        f = frames[:, :, :2]
+        w = np.abs(f[:, _CHEEKS[1], 0] - f[:, _CHEEKS[0], 0])
+        h = np.abs(f[:, 152, 1] - f[:, 10, 1])
+        r = w / np.where(h > 1e-3, h, np.nan) / _FACE_ASPECT
+        if np.isfinite(r).sum() < 2:  # no face: the shoulders and the nose
+            ls, rs, nose = f[:, POSE0 + 11], f[:, POSE0 + 12], f[:, POSE0]
+            h = (ls[:, 1] + rs[:, 1]) / 2 - nose[:, 1]
+            r = np.abs(ls[:, 0] - rs[:, 0]) / np.where(h > 1e-3, h, np.nan) / _POSE_ASPECT
+        a = float(np.nanmedian(r)) if np.isfinite(r).any() else 1.0
+    return float(np.clip(a, 0.4, 2.5))
+
+
+def _fill_gaps(frames: np.ndarray, max_gap: int = MAX_GAP) -> np.ndarray:
+    """Hands lost for at most ``max_gap`` frames between two sightings, filled in by straight-line interpolation (all
+    channels). MediaPipe drops a hand during fast movement; without this the hand would vanish mid-sign."""
+    frames = frames.copy()
+    for idx in (LEFT_HAND, RIGHT_HAND):
+        seen = np.flatnonzero(_detected(frames, idx))
+        for a, b in zip(seen[:-1], seen[1:]):
+            if 1 < b - a <= max_gap + 1:
+                t = (np.arange(a + 1, b) - a)[:, None, None] / (b - a)
+                frames[a + 1:b, idx] = frames[a, idx] * (1 - t) + frames[b, idx] * t
+    return frames
+
+
+# finger chains from the wrist (MediaPipe hand numbering): thumb, index, middle, ring, little
+_FINGERS = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12], [0, 13, 14, 15, 16], [0, 17, 18, 19, 20]]
+_PALM = [0, 5, 9, 13, 17]
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    n = np.linalg.norm(v, axis=-1, keepdims=True)
+    return v / np.where(n > 1e-6, n, np.nan)
+
+
+def _cos(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return np.sum(_unit(a) * _unit(b), axis=-1)
+
+
+def _hand3d_features(hand: np.ndarray) -> np.ndarray:
+    """(n, 21, 3) one hand, mirrored like the rest -> (n, _N_HAND3D): the cosine of each finger joint's bend (15),
+    of the angle between neighbouring fingers (4), the palm's normal (3) and the direction the hand points (3), unit
+    vectors, and the thumb tip's distance to each other fingertip in hand sizes (4). With the depth, a palm facing the
+    camera and one facing away, or a bent and a straight finger seen end on, no longer look the same."""
+    bones = [hand[:, f[1:]] - hand[:, f[:-1]] for f in _FINGERS]  # each (n, 4, 3)
+    bend = np.concatenate([_cos(b[:, :-1], b[:, 1:]) for b in bones], axis=1)  # (n, 15)
+    spread = np.stack([_cos(bones[i][:, 1], bones[i + 1][:, 1]) for i in range(4)], axis=1)
+    normal = _unit(np.cross(hand[:, 5] - hand[:, 0], hand[:, 17] - hand[:, 0]))
+    point = _unit(hand[:, 9] - hand[:, 0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        size = np.linalg.norm(hand[:, 9] - hand[:, 0], axis=-1, keepdims=True)
+        pinch = np.linalg.norm(hand[:, [8, 12, 16, 20]] - hand[:, 4:5], axis=-1) / np.where(size > 1e-6, size, np.nan)
+    return np.concatenate([bend, spread, normal, point, pinch], axis=1)
+
+
+def _two_hand_features(dom: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """(n, 5): the dominant wrist and index fingertip relative to the other palm's centre (x/y, shoulder widths), and
+    the distance between the palms. Signs like MORE, HELP or SHOE are about where the hands meet."""
+    palm = np.mean(other[:, _PALM, :2], axis=1)
+    rel = np.concatenate([dom[:, 0, :2] - palm, dom[:, 8, :2] - palm], axis=1)
+    gap = np.linalg.norm(np.mean(dom[:, _PALM, :2], axis=1) - palm, axis=1, keepdims=True)
+    return np.concatenate([rel, gap], axis=1)
+
+
 def body_window(frames: np.ndarray, version: int = 1) -> tuple[np.ndarray, np.ndarray, bool]:
-    """(T, 543, 2) Holistic frames -> (64, BODY_FEATURES or BODY2_FEATURES) window, mask (64,), and whether it
-    was mirrored.
+    """(T, 543, 2 or 3) Holistic frames -> (64, FEATURE_SIZES[version]) window, mask (64,), and whether it was
+    mirrored.
 
     Keeps frames where either hand is visible. Right-dominant signing is mirrored (and left/right points swapped)
-    so the dominant hand is always the same input, as in the published model."""
+    so the dominant hand is always the same input, as in the published model. Version 3 also reads hand depth when
+    the frames have it (a third channel; without it the depth features are 0 and flagged missing)."""
+    if version >= 3:
+        if frames.shape[-1] < 3:
+            frames = np.concatenate([frames, np.full(frames.shape[:-1] + (1,), np.nan, np.float32)], axis=-1)
+        frames = _fill_gaps(frames[..., :3].astype(np.float32))
+        frames[..., 1] *= _aspect(frames)  # y in frame widths, like x and the hands' z
+    else:
+        frames = frames[..., :2]
     left, right = _detected(frames, LEFT_HAND), _detected(frames, RIGHT_HAND)
-    x = np.zeros((INPUT_SIZE, BODY2_FEATURES if version >= 2 else BODY_FEATURES), np.float32)
+    x = np.zeros((INPUT_SIZE, FEATURE_SIZES[max(1, min(version, 3))]), np.float32)
     keep = left | right
     if not keep.any():
         return x, np.zeros(INPUT_SIZE, np.float32), False
     mirrored = bool(right.sum() > left.sum())
-    center, width = _body_reference(frames)
-    pts = (frames[keep][:, BODY_POINTS] - center) / width
+    center, width = _body_reference(frames[..., :2])
+    pts3 = frames[keep][:, BODY_POINTS]
+    pts = (pts3[..., :2] - center) / width
     if mirrored:
         pts = pts[:, _MIRROR]
         pts[..., 0] = -pts[..., 0]
@@ -347,6 +450,19 @@ def body_window(frames: np.ndarray, version: int = 1) -> tuple[np.ndarray, np.nd
              _hand_shape(other).reshape(len(pts), -1), seen]
     if version >= 2:
         parts.append(_face_features(pts, dom, other))
+    if version >= 3:
+        z = pts3[..., 2] / width
+        if mirrored:
+            z = z[:, _MIRROR]
+        hands3 = []
+        depth = []
+        for slot, xy in ((_B_LEFT_HAND, dom), (_B_RIGHT_HAND, other)):
+            zz = z[:, slot]
+            has = np.isfinite(zz).all(axis=1) & np.isfinite(xy).all(axis=(1, 2))
+            depth.append(has)
+            # without depth (clips extracted before body-v3) the angles are those of the hand's outline
+            hands3.append(_hand3d_features(np.concatenate([xy, np.nan_to_num(zz, nan=0.0)[..., None]], axis=-1)))
+        parts += [*hands3, _two_hand_features(dom, other), np.stack(depth, axis=1).astype(np.float32)]
     feats = np.concatenate(parts, axis=1)
     if len(feats) > INPUT_SIZE:
         with warnings.catch_warnings():
@@ -455,7 +571,7 @@ class SignTransformerRecognizer(Recognizer):
         return self.body_version > 0
 
     def window(self, frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
-        """The model's input window for (T, 543, 2) Holistic frames."""
+        """The model's input window for (T, 543, 2 or 3) Holistic frames."""
         return body_window(frames, self.body_version) if self.body_input else to_window(frames)
 
     @property

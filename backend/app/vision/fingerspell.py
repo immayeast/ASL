@@ -114,7 +114,7 @@ class FingerspellReader:
         return self._model[1] if self._model else {}
 
     def read(self, holistic_frames: np.ndarray) -> tuple[str, float]:
-        """Holistic frames (T, 543, 2) of someone spelling -> (letters, confidence). ("", 0.0) without a model."""
+        """Holistic frames (T, 543, 2 or 3) of someone spelling -> (letters, confidence). ("", 0.0) without a model."""
         if self._model is None or len(holistic_frames) < 3:
             return "", 0.0
         sess, meta = self._model

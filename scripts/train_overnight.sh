@@ -5,9 +5,10 @@
 #
 # The Kaggle downloads are read as they are, no unzipping: ASL_SIGNS (default ~/Downloads/asl-signs.zip) and
 # ASL_FINGERSPELLING (default ~/Downloads/asl-fingerspelling.zip). A download still in progress is waited for.
-# Steps (each skipped when its data is missing; finished extraction is never redone):
-#   1. convert the asl-signs landmarks into data/sign_clips_islr
-#   2. train the body-v2 sign model on every clip folder there is, plus your corrections from backend/data/personal
+# ASL_CITIZEN (no default) is the unzipped ASL Citizen folder; when set, data/sign_clips is brought up to date from it.
+# Steps (each skipped when its data is missing; finished extraction is only redone for clips without hand depth):
+#   1. convert the asl-signs landmarks into data/sign_clips_islr (and ASL Citizen into data/sign_clips)
+#   2. train the body-v3 sign model on every clip folder there is, plus your corrections from backend/data/personal
 #   3. install it only if it beats the installed model on ASL Citizen's unseen signers (the old one is kept in
 #      backend/assets/sign_model/previous/)
 #   4. export sign animations for the agent's ASL replies from the clips
@@ -43,6 +44,15 @@ if [ -f "$ASL_SIGNS" ] || [ -f "$ASL_SIGNS/train.csv" ]; then
   "$PY" scripts/extract_sign_clips.py --asl-signs "$ASL_SIGNS" --out data/sign_clips_islr || echo "== asl-signs conversion failed, see above"
 else
   echo "== asl-signs not found at $ASL_SIGNS (set ASL_SIGNS=...); training without it"
+fi
+
+if [ -n "${ASL_CITIZEN:-}" ]; then
+  if [ -d "$ASL_CITIZEN" ]; then
+    echo "== $(date) extracting ASL Citizen from $ASL_CITIZEN (only clips that are missing or lack hand depth)"
+    "$PY" scripts/extract_sign_clips.py --asl-citizen "$ASL_CITIZEN" --out data/sign_clips || echo "== ASL Citizen extraction failed, see above"
+  else
+    echo "== ASL_CITIZEN=$ASL_CITIZEN is not a folder; data/sign_clips left as it is"
+  fi
 fi
 
 CLIPS=()
