@@ -108,6 +108,9 @@ class OpenRouterProvider(LLMProvider):
             "tools": [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["schema"]}} for t in tools],
             "tool_choice": "auto",
             "parallel_tool_calls": False,
+            # a live conversation: answer quickly, and keep the token budget for the reply (ignored by models
+            # without reasoning)
+            "reasoning": {"effort": "low", "exclude": True},
         }
         headers = {"Authorization": f"Bearer {self.api_key}", "X-Title": "ASL Bridge"}
         try:

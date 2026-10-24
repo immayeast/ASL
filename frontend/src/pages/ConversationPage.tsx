@@ -404,6 +404,11 @@ export function ConversationPage() {
                 </p>
               )
             )}
+            {!thinking && lastAgentRecent && lastAgent?.fallback_reason && (
+              <p role="status" title={lastAgent.fallback_reason} className="max-w-[min(92%,40rem)] truncate rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">
+                The language model did not answer, so this is an offline reply: {lastAgent.fallback_reason}
+              </p>
+            )}
             {!thinking && !spelling && lastAgentRecent && !!lastAgent?.suggestions?.length && (
               <div role="group" aria-label="Quick replies" className="flex flex-wrap justify-center gap-2">
                 {lastAgent.suggestions.map((s) => (

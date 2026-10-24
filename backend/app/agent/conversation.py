@@ -373,7 +373,7 @@ class ConversationAgent:
     def greeting(self) -> AgentReply:
         """The agent opens the call. With a language model it writes its own opening (and quick replies to tap);
         without one, or when the model fails, a fixed greeting."""
-        reply = None
+        reply, failed = None, None
         if self.provider is not None:
             try:
                 call = self.provider.choose_tool(self._system(), OPENING_PROMPT, [TOOLS["reply"]])
@@ -384,9 +384,10 @@ class ConversationAgent:
                 reply.steps = [{"tool": "reply", "summary": reply.text[:80]}]
             except (ProviderError, NoToolCall, InvalidAction) as e:
                 log.info("the agent's opening fell back to the fixed greeting: %s", e)
+                failed = f"{type(e).__name__}: {e}"
         if reply is None:
             text, gloss = GREETING
-            reply = AgentReply(0, "greeting", text, list(gloss), self.name)
+            reply = AgentReply(0, "greeting", text, list(gloss), self.name if failed is None else "rule", fallback_reason=failed)
         self.memory.add("agent", "greeting", reply.text, reply.gloss)
         return reply
 

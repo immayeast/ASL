@@ -73,7 +73,8 @@ def test_llm_agent_opens_the_call_itself_and_falls_back_to_the_fixed_greeting(vo
     assert g.suggestions == ["Good", "Tired"] and g.understood is None and "has just started" in p.prompts[0]
     assert a.memory.turns[-1].text == "Hi there! How are you today?"
     down = ConversationAgent(vocab, ScriptedProvider(ProviderError("HTTP 500")))
-    assert down.greeting().text.startswith("Hi! I'm ASL Bridge")
+    g = down.greeting()
+    assert g.text.startswith("Hi! I'm ASL Bridge") and g.agent == "rule" and "HTTP 500" in g.fallback_reason
 
 
 # ---------------------------------------------------------------- rule agent (no LLM)
