@@ -60,6 +60,12 @@ def list_sessions(request: Request):
     return svc(request).list_sessions()
 
 
+@router.delete("/conversation/memory", status_code=204)
+def forget_conversations(request: Request):
+    """The agent forgets everything it remembered from earlier calls."""
+    svc(request).forget_conversations()
+
+
 @router.delete("/sessions")
 def delete_all_sessions(request: Request):
     return svc(request).delete_all()

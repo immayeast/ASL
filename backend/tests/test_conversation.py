@@ -155,6 +155,37 @@ def test_llm_agent_replies_in_one_call_and_remembers(vocab):
     assert ctx["facts_about_signer"] == ["The signer's name is Sam."] and ctx["recent_turns"][-1]["text"].startswith("Hi Sam")
 
 
+def test_llm_agent_builds_up_topics_and_remembers_them_in_the_next_call(vocab, tmp_path):
+    mem = tmp_path / "memory.json"
+    hello = {"understood": "Hello.", "choices": [{"segment_id": 1, "label": "HELLO"}], "asl_gloss": ["HELLO"]}
+    p = ScriptedProvider(
+        ("reply", {**hello, "text": "Hi! Big plans this weekend?", "remember": ["Their name is Kiki."], "topic": "weekend plans",
+                   "topic_summary": "Kiki is going to Boston on Saturday.", "open_threads": ["Ask how the Boston trip went"]}),
+        ("reply", {**hello, "text": "Coffee sounds good.", "topic": "coffee", "topic_summary": "Kiki likes coffee."}),
+        ("reply", {**hello, "text": "Back to Boston: by train?", "topic": "Weekend plans",
+                   "topic_summary": "Boston on Saturday, probably by train.", "open_threads": []}))
+    a = ConversationAgent(vocab, p, memory_path=mem)
+    a.turn(signs_input(HELLO, uid=1))
+    r = a.turn(signs_input(HELLO, uid=2))
+    assert {"tool": "topic", "summary": "coffee"} in r.steps
+    a.turn(signs_input(HELLO, uid=3))
+    ctx = a.memory.context()
+    # going back to a topic picks it up (same entry, now current) and updates what was said about it
+    assert [t["topic"] for t in ctx["topics_so_far"]] == ["coffee", "Weekend plans"]
+    assert ctx["topics_so_far"][-1]["summary"] == "Boston on Saturday, probably by train." and ctx["open_threads"] == []
+    assert "topics_so_far" in p.prompts[-1] and "Kiki likes coffee." in p.prompts[-1]
+
+    # the next call starts knowing the signer, the topics and how the last call ended, and opens with them
+    p2 = ScriptedProvider(("reply", {"text": "Welcome back, Kiki! How was Boston?", "understood": "", "topic": "Weekend plans",
+                                     "open_threads": ["Hear about Boston"]}))
+    b = ConversationAgent(vocab, p2, memory_path=mem)
+    assert b.greeting().text == "Welcome back, Kiki! How was Boston?"
+    assert "Their name is Kiki." in p2.prompts[0] and "end_of_previous_call" in p2.prompts[0] and "Back to Boston" in p2.prompts[0]
+    assert b.memory.open_threads == ["Hear about Boston"]
+    b.forget()
+    assert not mem.exists() and ConversationAgent(vocab, memory_path=mem).memory.context()["facts_about_signer"] == []
+
+
 def test_llm_agent_can_look_up_signs_when_the_vocabulary_is_large(vocab, monkeypatch):
     monkeypatch.setattr("app.agent.conversation.INLINE_VOCAB_LIMIT", 3)
     p = ScriptedProvider(

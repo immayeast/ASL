@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     # corrections the signer makes adjust later guesses, and (when they leave "learn" on) save that sign's landmarks
     # as a training clip in personal_dir for scripts/train_sign_model.py
     learn_from_corrections: bool = True
+    conversation_memory: bool = True  # the agent remembers facts, topics and open threads from call to call
     conversation_max_steps: int = 3  # LLM calls per turn: normally one reply; more only to fix a rejected call
 
     # Agent / harness limits
@@ -96,6 +97,11 @@ class Settings(BaseSettings):
     def sign_refs_dir(self) -> Path:
         """Reference landmark recordings the agent's ASL replies are animated from (scripts/export_sign_refs.py)."""
         return self.data_dir / "sign_refs"
+
+    @property
+    def conversation_memory_path(self) -> Path:
+        """What the conversation agent remembers between calls (facts, topics, open threads); on this computer only."""
+        return self.data_dir / "conversation_memory.json"
 
     @property
     def personal_dir(self) -> Path:

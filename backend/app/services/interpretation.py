@@ -284,8 +284,13 @@ class InterpretationService:
             return None
         rec = tr.recognizers.get(tr.method) if tr.method == "sign_transformer" else None
         vocab = extend_vocabulary(self.vocab, rec.label_pairs) if rec is not None else self.vocab
-        agent = ConversationAgent(vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps)
+        agent = ConversationAgent(vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps,
+                                  memory_path=self.settings.conversation_memory_path if self.settings.conversation_memory else None)
         return ConversationSession(tr, agent, self.sign_library, self.learning, self.fingerspell)
+
+    def forget_conversations(self) -> None:
+        """Delete what the conversation agent remembers between calls."""
+        self.settings.conversation_memory_path.unlink(missing_ok=True)
 
     def close_live(self, tr: LiveTranslator | ConversationSession) -> None:
         try:

@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..llm.providers import LLMProvider, NoToolCall, ProviderError
@@ -42,7 +44,10 @@ from .signing import FS_PREFIX, gloss_from_text, normalize, word_index
 log = logging.getLogger(__name__)
 
 MAX_FACTS = 20
-MAX_TURNS_IN_CONTEXT = 12
+MAX_TURNS_IN_CONTEXT = 24
+MAX_TOPICS = 30  # topics of this and earlier calls, each with a running summary
+MAX_OPEN_THREADS = 5  # things the agent means to come back to
+MAX_EARLIER_TURNS = 10  # turns of the previous call shown when a new call starts
 MAX_REPEAT_ASKS = 2  # missed utterances in a row; after that the hint suggests typing instead
 MAX_ALTERNATIVES = 3  # tap-to-fix options shown under each word
 MAX_UTTERANCES_KEPT = 30  # recent utterances the signer can still correct
@@ -111,6 +116,11 @@ class ConversationMemory:
         self.utterances: dict[int, list[UtteranceSign]] = {}  # recent utterances, so a word can be fixed later
         self.corrections: list[str] = []  # "WATER -> COFFEE": what this signer's signs tend to be misread as
         self.readings: dict[int, list[dict]] = {}  # utterance id -> other readings offered: [{understood, labels}]
+        # what lets the conversation build up, kept across calls (see save/load)
+        self.topics: list[dict] = []  # [{topic, summary, when}], oldest first; the last one is the current topic
+        self.open_threads: list[str] = []  # things to come back to ("ask how the job interview went")
+        self.earlier: list[dict] = []  # the end of the previous call: [{who, text}]
+        self.earlier_when: str | None = None
 
     def keep_utterance(self, utterance_id: int, signs: list[UtteranceSign]) -> None:
         self.utterances[utterance_id] = list(signs)
@@ -130,14 +140,66 @@ class ConversationMemory:
         del self.facts[:-MAX_FACTS]
         return True
 
+    def note_topic(self, topic: str, summary: str) -> bool:
+        """Record what this exchange is about. Returning to an earlier topic moves it to the end (current) and
+        updates its summary. Returns whether the topic changed."""
+        topic = " ".join(str(topic).split())[:60]
+        summary = " ".join(str(summary).split())[:300]
+        if not topic:
+            return False
+        changed = not self.topics or self.topics[-1]["topic"].lower() != topic.lower()
+        old = next((t for t in self.topics if t["topic"].lower() == topic.lower()), None)
+        if old is not None:
+            self.topics.remove(old)
+        self.topics.append({"topic": topic, "summary": summary or (old or {}).get("summary", ""), "when": time.strftime("%Y-%m-%d")})
+        del self.topics[:-MAX_TOPICS]
+        return changed
+
+    def set_open_threads(self, threads: Any) -> None:
+        if isinstance(threads, list):
+            self.open_threads = [" ".join(str(t).split())[:120] for t in threads if str(t).strip()][:MAX_OPEN_THREADS]
+
     def context(self) -> dict:
-        return {
+        ctx = {
             "facts_about_signer": self.facts,
+            "topics_so_far": [{"topic": t["topic"], "summary": t["summary"], "when": t["when"]} for t in self.topics[-15:]],
+            "open_threads": self.open_threads,
             "recent_turns": [{"who": "signer" if t.role == "user" else "you", "kind": t.kind, "text": t.text}
                              for t in self.turns[-MAX_TURNS_IN_CONTEXT:]],
             "missed_in_a_row": self.repeat_streak,
             "signer_corrected_before": self.corrections[-10:],
         }
+        if self.earlier:
+            ctx["end_of_previous_call"] = {"when": self.earlier_when, "turns": self.earlier}
+        return ctx
+
+    # ------------------------------------------------------------------ across calls
+    def save(self, path: Path) -> None:
+        """What the next call should know: facts, topics, open threads, corrections and how this call ended."""
+        turns = [{"who": "signer" if t.role == "user" else "you", "text": t.text}
+                 for t in self.turns if t.kind not in ("unclear", "greeting")][-MAX_EARLIER_TURNS:]
+        data = {"facts": self.facts, "topics": self.topics, "open_threads": self.open_threads,
+                "corrections": self.corrections[-20:], "last_call": {"when": time.strftime("%Y-%m-%d %H:%M"), "turns": turns}
+                if turns else {"when": self.earlier_when, "turns": self.earlier}}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        os.replace(tmp, path)
+
+    def load(self, path: Path) -> None:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        self.facts = [str(f) for f in data.get("facts") or []][-MAX_FACTS:]
+        self.topics = [t for t in data.get("topics") or [] if isinstance(t, dict) and t.get("topic")][-MAX_TOPICS:]
+        self.set_open_threads(data.get("open_threads") or [])
+        self.corrections = [str(c) for c in data.get("corrections") or []][-20:]
+        last = data.get("last_call") or {}
+        self.earlier = [t for t in last.get("turns") or [] if isinstance(t, dict)][-MAX_EARLIER_TURNS:]
+        self.earlier_when = last.get("when")
 
 
 def assess(inp: UserInput) -> str:
@@ -256,9 +318,10 @@ class RuleResponder:
 
 # ---------------------------------------------------------------- LLM agent
 OPENING_PROMPT = """The video call has just started and the signer has not signed anything yet. Open the conversation: greet
-them warmly in one or two short sentences and ask one easy question they can answer with everyday signs (how they are,
-their name, what they would like to talk about). Offer 2-3 short suggestions they could tap. Answer by calling the reply
-tool with an empty "understood" and no choices."""
+them warmly in one or two short sentences and ask one easy question they can answer with everyday signs. If "Conversation so far"
+shows you have talked before, greet them as someone you know (by name if you know it) and pick something up from last time: an
+open thread or the last topic. Otherwise ask how they are, their name, or what they would like to talk about. Offer 2-3 short
+suggestions they could tap. Answer by calling the reply tool with an empty "understood" and no choices."""
 
 SYSTEM_PROMPT = """You are ASL Bridge, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
 A sign recognizer turns each utterance into ASL glosses (one per sign, in signing order). It recognizes isolated signs from a fixed
@@ -270,9 +333,20 @@ Sometimes the signer types instead.
 Each turn, work out what the signer most likely meant, using the conversation so far, then answer them.
 
 Answer with one reply call: what you understood, your choice for every sign, your reply in English, your reply as an ASL gloss,
-other readings of the utterance if the signs are uncertain, a few things the signer might say next, and in "remember" any new
-durable fact about the signer (their name, a preference, what they need). The signer is waiting on a live call, so reply right
-away.{lookup_note}
+other readings of the utterance if the signs are uncertain, a few things the signer might say next, in "remember" any new
+durable fact about the signer (their name, a preference, what they need), the "topic" of this exchange with a running
+"topic_summary", and your "open_threads". The signer is waiting on a live call, so reply right away.{lookup_note}
+
+Rules for building the conversation up (it should feel like talking to someone who remembers):
+- Use everything in "Conversation so far": facts_about_signer, topics_so_far (with what was said about each, including in
+  earlier calls), open_threads, end_of_previous_call and recent_turns. Connect what the signer says now to what came before
+  ("Is that for the trip to Boston you mentioned?"), and never ask for something you already know.
+- "topic": two to five words for what this exchange is about. Keep the same wording while the topic continues; when the signer
+  goes back to an earlier topic, reuse its name and pick it up where it was. "topic_summary": one or two sentences of what has been
+  said about this topic so far, including this turn, so it can be recalled later.
+- "open_threads": the full list (at most 5) of things worth coming back to: a plan they mentioned, a question left unanswered,
+  something to ask about next time. Drop ones that are done. When the current topic winds down, or the signer seems unsure what to
+  say, bring one of them up naturally.
 
 Rules for understanding:
 - Signs marked "accepted" must be kept as signed. For signs marked "uncertain", pick the candidate that fits the conversation, or null
@@ -351,6 +425,10 @@ TOOLS = {
                                 "description": "Short things the signer might say next, in their voice."},
                 "remember": {"type": "array", "items": {"type": "string"}, "maxItems": 3,
                              "description": "New durable facts about the signer, one short sentence each (empty if none)."},
+                "topic": {"type": "string", "description": "What this exchange is about, two to five words (reuse an earlier topic's name)."},
+                "topic_summary": {"type": "string", "description": "What has been said about this topic so far, including this turn."},
+                "open_threads": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_OPEN_THREADS,
+                                 "description": "Everything worth coming back to later (the whole updated list)."},
             },
             "required": ["understood", "choices", "text", "asl_gloss"],
         },
@@ -359,11 +437,14 @@ TOOLS = {
 
 
 class ConversationAgent:
-    def __init__(self, vocab: dict, provider: LLMProvider | None = None, max_steps: int = 4):
+    def __init__(self, vocab: dict, provider: LLMProvider | None = None, max_steps: int = 4, memory_path: Path | None = None):
         self.vocab = vocab
         self.provider = provider
         self.max_steps = max_steps
         self.memory = ConversationMemory()
+        self.memory_path = memory_path  # where what the agent remembers is kept between calls (None: this call only)
+        if memory_path is not None:
+            self.memory.load(memory_path)
         self.rule = RuleResponder(vocab)
         self.reply_mode = "words"
         self._idx = word_index(vocab)
@@ -376,12 +457,13 @@ class ConversationAgent:
         reply, failed = None, None
         if self.provider is not None:
             try:
-                call = self.provider.choose_tool(self._system(), OPENING_PROMPT, [TOOLS["reply"]])
+                opening = "\n".join([OPENING_PROMPT, "Conversation so far (JSON):", json.dumps(self.memory.context())])
+                call = self.provider.choose_tool(self._system(), opening, [TOOLS["reply"]])
                 if call.name != "reply":
                     raise InvalidAction(f"unexpected tool '{call.name}'")
                 reply = self._validate_reply(UserInput(0, "text", text=""), call.arguments)
                 reply.kind, reply.understood = "greeting", None
-                reply.steps = [{"tool": "reply", "summary": reply.text[:80]}]
+                reply.steps = self._keep_threads(call.arguments) + [{"tool": "reply", "summary": reply.text[:80]}]
             except (ProviderError, NoToolCall, InvalidAction) as e:
                 log.info("the agent's opening fell back to the fixed greeting: %s", e)
                 failed = f"{type(e).__name__}: {e}"
@@ -389,6 +471,7 @@ class ConversationAgent:
             text, gloss = GREETING
             reply = AgentReply(0, "greeting", text, list(gloss), self.name if failed is None else "rule", fallback_reason=failed)
         self.memory.add("agent", "greeting", reply.text, reply.gloss)
+        self._save()
         return reply
 
     def set_reply_mode(self, mode: str) -> None:
@@ -491,8 +574,15 @@ class ConversationAgent:
         if inp.kind in ("signs", "choice", "correction") and inp.signs:
             self.memory.keep_utterance(inp.utterance_id, inp.signs)
         self._record(inp, reply)
+        self._save()
         reply.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         return reply
+
+    def forget(self) -> None:
+        """Start over: nothing from this or earlier calls is remembered."""
+        self.memory = ConversationMemory()
+        if self.memory_path is not None:
+            self.memory_path.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------ internals
     def _ask_again(self, inp: UserInput, message: str | None) -> AgentReply:
@@ -535,6 +625,7 @@ class ConversationAgent:
                     for fact in (facts if isinstance(facts, list) else [])[:3]:
                         if self.memory.remember(str(fact)):
                             steps.append({"tool": "remember", "summary": str(fact)[:80]})
+                    steps += self._keep_threads(call.arguments)
                     steps.append({"tool": "reply", "summary": reply.text[:80]})
                     reply.steps = steps
                     return reply
@@ -545,6 +636,23 @@ class ConversationAgent:
                 steps.append({"tool": call.name, "summary": f"rejected: {e}", "error": True})
             observations.append(obs)
         return self._fallback(inp, steps, f"no valid reply after {self.max_steps} steps")
+
+    def _keep_threads(self, args: dict) -> list[dict]:
+        """The reply's topic, its summary and the open threads, into memory. Returns the steps to show."""
+        steps = []
+        if args.get("topic") and self.memory.note_topic(args["topic"], args.get("topic_summary") or ""):
+            steps.append({"tool": "topic", "summary": str(args["topic"])[:60]})
+        if "open_threads" in args:
+            self.memory.set_open_threads(args.get("open_threads"))
+        return steps
+
+    def _save(self) -> None:
+        if self.memory_path is None:
+            return
+        try:
+            self.memory.save(self.memory_path)
+        except OSError as e:  # memory is a nicety; the call goes on without it
+            log.warning("could not save the conversation memory: %s", e)
 
     def _fallback(self, inp: UserInput, steps: list[dict], reason: str) -> AgentReply:
         log.info("conversation agent fell back to rules: %s", reason)

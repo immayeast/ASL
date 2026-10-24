@@ -6,6 +6,7 @@ import { useConversation, type ChatTurn } from '../hooks/useConversation'
 import { useNow } from '../hooks/useNow'
 import { useSpeech } from '../hooks/useSpeech'
 import { elapsed } from '../lib/format'
+import { api } from '../services/api'
 import type { AgentReply, ReplyMode, UnderstoodWord } from '../types/api'
 
 const CAPTION_MS = 12_000 // how long the latest exchange stays on screen
@@ -211,6 +212,8 @@ function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | nu
 export function ConversationPage() {
   const speech = useSpeech()
   const [voice, setVoice] = useState(true)
+  const [forgot, setForgot] = useState<'idle' | 'done' | 'failed'>('idle')
+  const forget = () => api.forgetConversations().then(() => setForgot('done'), () => setForgot('failed'))
   const [showChat, setShowChat] = useState(false)
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
@@ -316,6 +319,16 @@ export function ConversationPage() {
           <Button variant="primary" onClick={c.start} className="!rounded-full !px-7 !py-3 !text-base">
             Start conversation
           </Button>
+          <p className="text-xs text-muted">
+            The agent remembers what you talked about from call to call, on this computer only.{' '}
+            {forgot === 'done' ? (
+              <span role="status">Forgotten.</span>
+            ) : (
+              <button type="button" onClick={forget} className="underline hover:text-ink">
+                {forgot === 'failed' ? 'Could not forget; try again' : 'Forget past conversations'}
+              </button>
+            )}
+          </p>
         </div>
         <p className="text-xs text-muted">
           Camera frames are processed in memory and never stored. Only recognized sign names and your typed text reach the language model. With learning on,
