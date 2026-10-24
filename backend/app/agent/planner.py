@@ -1,7 +1,7 @@
 """Planners choose the agent's next action from the current observation.
 
 * RulePlanner - deterministic, local; follows the policy's first recommendation.
-* LLMPlanner - asks an LLM (Claude via Anthropic, or a model via OpenRouter) to pick one
+* LLMPlanner - asks an LLM (Claude via Anthropic, an OpenAI model, or a model via OpenRouter) to pick one
   permitted tool given the structured observation. Its choice is validated by the
   harness; any provider failure or invalid choice falls back to the RulePlanner and
   is recorded in the trace.

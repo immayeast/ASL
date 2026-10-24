@@ -74,6 +74,12 @@ export default function App() {
             {error}
           </p>
         )}
+        {system?.planner.planner === 'rule' && (
+          <p role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            No language model is connected, so replies come from built-in rules. Add <code>ANTHROPIC_API_KEY</code>,{' '}
+            <code>OPENAI_API_KEY</code> or <code>OPENROUTER_API_KEY</code> to <code>.env</code> and restart the backend.
+          </p>
+        )}
         {current.path === '/' && <ConversationPage />}
         {current.path === '/interpret' && <InterpretPage system={system} />}
         {current.path === '/live' && <LivePage />}

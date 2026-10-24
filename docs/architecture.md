@@ -20,7 +20,7 @@ flowchart LR
     CTRL --> PL{Planner}
     PL -->|default| RP[RulePlanner]
     PL -->|optional| LP[LLMPlanner]
-    LP -. text summary only .-> LLM[(Anthropic or OpenRouter)]
+    LP -. text summary only .-> LLM[(Anthropic, OpenAI or OpenRouter)]
     CTRL --> EX[ToolExecutor<br/>schema check, timeout, retry]
     EX --> REG[ToolRegistry: 8 typed tools]
     REG --> VIS[Vision: MediaPipe landmarks,<br/>quality, segments, features]
@@ -131,7 +131,7 @@ own memory. It shares the live-stream limit.
    `missed` hint, without the LLM, that is not a turn of the conversation. Otherwise the LLM normally answers in one `reply` call
    that also lists facts to remember; `lookup_signs` is offered only when the vocabulary is too large to list in
    the prompt, and a rejected call is retried, up to `ASL_CONVERSATION_MAX_STEPS` calls (the last offers only
-   `reply`). `ASL_CONVERSATION_ANTHROPIC_MODEL` / `ASL_CONVERSATION_OPENROUTER_MODEL` give it its own model. It never asks what a sign was: it answers its best reading, and each word of that reading
+   `reply`). `ASL_CONVERSATION_ANTHROPIC_MODEL` / `ASL_CONVERSATION_OPENAI_MODEL` / `ASL_CONVERSATION_OPENROUTER_MODEL` give it its own model. It never asks what a sign was: it answers its best reading, and each word of that reading
    carries the recognizer's alternatives for the page's tap-to-fix. The prompt holds the remembered facts, the
    last 12 turns and the signer's earlier corrections. Each call is validated like the composer's (accepted signs
    unchanged, choices only from the recognizer's candidates); a rejected call becomes an observation for the next
@@ -204,7 +204,7 @@ sign counts as core in the recognizer's prior.
 | `backend/app/vision/` | media validation, MediaPipe wrapper, quality and segmentation, live segmentation, features, recognizers, training |
 | `backend/app/agent/` | state, policy, tools, planners, controller, live sentence composer, conversation agent, ASL sign plans |
 | `backend/app/harness/` | tool registry, executor, tracer, stores |
-| `backend/app/llm/` | Anthropic and OpenRouter providers |
+| `backend/app/llm/` | Anthropic, OpenAI and OpenRouter providers |
 | `backend/app/services/` | session orchestration, media handling, live translation, conversation sessions |
 | `backend/app/api/routes.py` | HTTP endpoints |
 | `frontend/src/` | pages, components, hooks, API client |
