@@ -135,7 +135,7 @@ def _landmarker():
     from app.config import Settings
     from app.services.live import StreamingLandmarker
 
-    return StreamingLandmarker(Settings().mediapipe_dir, use_face=True)
+    return StreamingLandmarker(Settings().mediapipe_dir, use_face=True, parallel=False)  # one per core already
 
 
 def extract_one(video: str, out: str) -> tuple[str, int, float]:

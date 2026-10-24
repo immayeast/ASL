@@ -69,16 +69,23 @@ OVERLAY_FACE = np.array(_FACE_OVAL + _BROWS + _EYES + _LIPS)
 
 
 class StreamingLandmarker:
-    """MediaPipe hand (and optionally pose) landmarkers in VIDEO mode, kept open for one live session
-    so tracking carries over from frame to frame."""
+    """MediaPipe hand (and optionally pose and face) landmarkers in VIDEO mode, kept open for one live session
+    so tracking carries over from frame to frame.
 
-    def __init__(self, model_dir, use_pose: bool = True, min_confidence: float = 0.5, use_face: bool = False):
+    With ``parallel`` the pose and face models run on their own threads while the hand model runs (MediaPipe releases
+    the GIL), so a frame takes about as long as the hand model alone instead of all three in a row. Extraction runs
+    one landmarker per CPU core already and turns it off."""
+
+    def __init__(self, model_dir, use_pose: bool = True, min_confidence: float = 0.5, use_face: bool = False,
+                 parallel: bool = True):
         from mediapipe.tasks.python import BaseOptions, vision
 
         self._last_ts = -1
+        # Finding a hand that is not tracked yet (the second hand coming up) uses a lower threshold than keeping one:
+        # MediaPipe's palm detector sees the whole frame shrunk to 192 pixels, where a second hand is small.
         self.hands = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=str(model_path(model_dir, HAND_MODEL))),
-            running_mode=vision.RunningMode.VIDEO, num_hands=2, min_hand_detection_confidence=min_confidence,
+            running_mode=vision.RunningMode.VIDEO, num_hands=2, min_hand_detection_confidence=min(min_confidence, 0.25),
             min_hand_presence_confidence=min_confidence, min_tracking_confidence=min_confidence))
         self.pose = None
         if use_pose and (model_dir / POSE_MODEL).exists():
@@ -88,27 +95,44 @@ class StreamingLandmarker:
         if use_face and (model_dir / FACE_MODEL).exists():
             self.face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
                 base_options=BaseOptions(model_asset_path=str(model_dir / FACE_MODEL)), running_mode=vision.RunningMode.VIDEO, num_faces=1))
+        self._pool = None
+        if parallel and (self.pose is not None or self.face is not None):
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mediapipe")
+
+    def _pose(self, img, ts):
+        pr = self.pose.detect_for_video(img, ts)
+        return np.array([[p.x, p.y, p.z] for p in pr.pose_landmarks[0]], dtype=np.float32) if pr.pose_landmarks else None
+
+    def _face(self, img, ts):
+        fr = self.face.detect_for_video(img, ts)
+        return np.array([[p.x, p.y, p.z] for p in fr.face_landmarks[0]], dtype=np.float32) if fr.face_landmarks else None
 
     def detect(self, frame_bgr: np.ndarray, t_ms: float, index: int) -> FrameLandmarks:
         ts = max(int(t_ms), self._last_ts + 1)  # MediaPipe needs strictly increasing timestamps
         self._last_ts = ts
         img = _mp_image(frame_bgr)
+        pending = {}
+        if self._pool is not None:  # pose and face alongside the hands
+            pending = {name: self._pool.submit(fn, img, ts) for name, fn in (("pose", self._pose), ("face", self._face))
+                       if getattr(self, name) is not None}
         res = self.hands.detect_for_video(img, ts)
         hands = [HandObservation(np.array([[p.x, p.y, p.z] for p in lm], dtype=np.float32), hd[0].category_name, float(hd[0].score))
                  for lm, hd in zip(res.hand_landmarks, res.handedness)]
-        pose = None
-        if self.pose is not None:
-            pr = self.pose.detect_for_video(img, ts)
-            if pr.pose_landmarks:
-                pose = np.array([[p.x, p.y, p.z] for p in pr.pose_landmarks[0]], dtype=np.float32)
-        face = None
-        if self.face is not None and hands:  # the sign model only reads frames with a hand
-            fr = self.face.detect_for_video(img, ts)
-            if fr.face_landmarks:
-                face = np.array([[p.x, p.y, p.z] for p in fr.face_landmarks[0]], dtype=np.float32)
+        if pending:
+            pose = pending["pose"].result() if "pose" in pending else None
+            face = pending["face"].result() if "face" in pending else None
+        else:
+            pose = self._pose(img, ts) if self.pose is not None else None
+            face = self._face(img, ts) if self.face is not None and hands else None
+        if not hands:
+            face = None  # the sign model only reads frames with a hand
         return FrameLandmarks(index, t_ms, hands, pose, 0.5, face)
 
     def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
         self.hands.close()
         for m in (self.pose, self.face):
             if m is not None:
@@ -220,7 +244,7 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
 SPLIT_MIN_MS = 900.0
 SPLIT_GAIN = 1.3
 SPLIT_MIN_SCORE = 0.3
-TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=1000.0)
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=800.0)
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 
