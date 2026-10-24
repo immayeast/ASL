@@ -283,8 +283,13 @@ OPENROUTER_API_KEY=...                       # from https://openrouter.ai/keys
 ASL_OPENROUTER_MODEL=openai/gpt-6-luna   # any model with tool calling
 ```
 
+To use the NYU workshop's model allowance, set `ASL_LLM_PROVIDER=workshop` and put your development token in
+`WORKSHOP_TOKEN=` in `.env` (only there). The app uses the model the workshop selects for your run (read from its
+bootstrap), and gives every model call its own operation ID so a call that times out is looked up rather than paid for
+twice. `scripts/check_agent.py` shows the run, its expiry, usage and selected model before a small test call.
+
 Or Anthropic directly with `ASL_LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. With `auto` (the default) the app
-uses whichever key is present, else the rule planner. The active planner and what data it receives are shown on the About page. If the LLM fails or picks a non-permitted action, the harness falls back to the
+uses whichever key is present (workshop token first), else the rule planner. The active planner and what data it receives are shown on the About page. If the LLM fails or picks a non-permitted action, the harness falls back to the
 rule planner and records why in the trace.
 
 ## Tests

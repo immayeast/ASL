@@ -32,7 +32,7 @@ def main() -> int:
     if provider is None:
         print(f"No language model: ASL_LLM_PROVIDER={settings.llm_provider}, and no usable API key was found in "
               f"{BACKEND.parent / '.env'} or {BACKEND / '.env'}.")
-        print("Set ASL_LLM_PROVIDER=openrouter and OPENROUTER_API_KEY=sk-or-... there, then restart the app.")
+        print("Set ASL_LLM_PROVIDER=workshop and WORKSHOP_TOKEN=... (or ASL_LLM_PROVIDER=openrouter and OPENROUTER_API_KEY=sk-or-...) there, then restart the app.")
         return 1
     print(f"Provider: {provider.name}, model: {getattr(provider, 'model', '?')}")
     key = getattr(provider, "api_key", "")
@@ -44,6 +44,16 @@ def main() -> int:
             ("it is still the placeholder from the instructions", "..." in key or "your key" in key.lower()),
             ("it is shorter than an OpenRouter key", len(key) < 60)) if bad]
         print(f"OPENROUTER_API_KEY: {len(key)} characters" + (f"; looks wrong: {', '.join(problems)}" if problems else ", looks like an OpenRouter key"))
+    if provider.name == "workshop":  # the run's details, never the token
+        try:
+            boot = provider.refresh()
+        except Exception as e:  # noqa: BLE001 - the point is to show any failure
+            print(f"Workshop bootstrap failed: {type(e).__name__}: {e}")
+            return 1
+        sel = (boot.get("inference") or {}).get("selection") or {}
+        print(f"Workshop run: {boot.get('runId')}, expires {boot.get('expiresAt')}, usage {boot.get('usage')}")
+        print(f"Selected model: {sel.get('modelId')} (profile {sel.get('profileId')})")
+        print("The test call below spends a little of the workshop allowance.")
     agent = ConversationAgent(load_vocabulary(str(settings.vocabulary_path)), provider)
     ok = True
     t0 = time.perf_counter()

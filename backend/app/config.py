@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     request_timeout_s: float = 120.0
 
     # LLM planner (optional). "rule" uses the local policy planner only.
-    llm_provider: Literal["auto", "anthropic", "openrouter", "rule"] = "auto"
+    llm_provider: Literal["auto", "workshop", "anthropic", "openrouter", "rule"] = "auto"
     anthropic_model: str = "claude-opus-5-5"
     openrouter_model: str = "openai/gpt-6-luna"
     # The conversation agent answers someone waiting on a live call; set these to a faster model for it (for example
@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     conversation_anthropic_model: str = ""
     conversation_openrouter_model: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    workshop_url: str = "https://nyu-workshop.adityasinghal.com/api/development"
     llm_timeout_s: float = 45.0
 
     # Keys use their conventional names (no ASL_ prefix); read in llm/providers.py.
