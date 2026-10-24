@@ -19,6 +19,9 @@ export interface LiveState {
   hands: number
   signing: boolean
   points: number[][][]
+  pose: number[][] | null // MediaPipe's upper body, when found
+  face: number[][] | null // face outline, brows, eyes and lips, when found
+  model: { version: string | null; input: string | null; signs: number } | null
   partial: { segment_id: number; candidates: LiveCandidate[] } | null
   signs: Stamped<LiveSign>[]
   sentences: Stamped<LiveSentence>[]
@@ -28,7 +31,7 @@ export interface LiveState {
 }
 
 export const initialLiveState: LiveState = {
-  status: 'off', error: null, notes: [], method: null, composer: null, hands: 0, signing: false, points: [], partial: null,
+  status: 'off', error: null, notes: [], method: null, composer: null, hands: 0, signing: false, points: [], pose: null, face: null, model: null, partial: null,
   signs: [], sentences: [], composing: [], utterance: 1, startedAt: null,
 }
 
@@ -44,7 +47,7 @@ export function liveReducer(s: LiveState, a: Action): LiveState {
     case 'starting':
       return { ...s, status: 'starting', error: null }
     case 'stopped':
-      return { ...s, status: s.status === 'error' ? 'error' : 'off', hands: 0, signing: false, points: [], partial: null }
+      return { ...s, status: s.status === 'error' ? 'error' : 'off', hands: 0, signing: false, points: [], pose: null, face: null, partial: null }
     case 'failed':
       return { ...s, status: 'error', error: a.message, signing: false, partial: null }
     case 'clear':
@@ -53,9 +56,11 @@ export function liveReducer(s: LiveState, a: Action): LiveState {
   const m = a.msg
   switch (m.type) {
     case 'ready':
-      return { ...s, status: 'live', notes: m.notes, method: m.method, composer: m.composer, startedAt: a.at }
+      return { ...s, status: 'live', notes: m.notes, method: m.method, composer: m.composer, startedAt: a.at,
+        model: { version: m.model_version, input: m.model_input ?? null, signs: m.signs.length } }
     case 'tracking':
-      return { ...s, hands: m.hands, signing: m.state === 'signing', points: m.points ?? s.points }
+      return { ...s, hands: m.hands, signing: m.state === 'signing', points: m.points ?? s.points,
+        pose: m.points ? m.pose ?? null : s.pose, face: m.points ? m.face ?? null : s.face }
     case 'sign_started':
       return { ...s, signing: true, partial: null }
     case 'partial':

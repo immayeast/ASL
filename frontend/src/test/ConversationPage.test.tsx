@@ -65,9 +65,19 @@ describe('conversation page', () => {
     await user.click(screen.getByRole('button', { name: 'Start conversation' }))
     const ws = FakeSocket.last!
     expect(ws.url).toMatch(/\/api\/conversation$/)
-    ws.push({ type: 'ready', session_id: 's', method: 'landmark_classifier', model_version: 'v', signs: [], composer: 'rule', notes: [], agent: 'llm:openrouter', mode: 'conversation', reply_mode: 'words' })
+    ws.push({ type: 'ready', session_id: 's', method: 'sign_transformer', model_version: 'v', model_input: 'body-v2', signs: ['HELLO', 'WATER'], composer: 'rule', notes: [],
+      agent: 'llm:openrouter', agent_model: 'anthropic/claude-opus-5.5', mode: 'conversation', reply_mode: 'words' })
     expect(ws.sentOfType('settings')).toEqual([{ type: 'settings', reply_mode: 'words', learn: true }])
     const call = screen.getByRole('dialog', { name: 'Conversation call' })
+
+    // what reads the signs: MediaPipe's tracking (hands, body, face), the sign model and the agent
+    ws.push({ type: 'tracking', t: 1, hands: 2, state: 'signing', activity: 1, points: [[[0.5, 0.5, 0]], [[0.4, 0.5, -0.02]]], pose: [[0.5, 0.3]], face: null })
+    const status = within(call).getByLabelText('Recognition status')
+    expect(within(status).getByText('2 hands')).toBeInTheDocument()
+    expect(within(status).getByText('2 known')).toBeInTheDocument()
+    expect(status).toHaveTextContent('OpenRouter · anthropic/claude-opus-5.5')
+    ws.push({ type: 'partial', segment_id: 1, candidates: [{ label: 'HELLO', english: 'Hello', score: 0.7 }, { label: 'WATER', english: 'Water', score: 0.2 }] })
+    expect(within(within(call).getByRole('list', { name: 'Reading the sign' })).getAllByRole('listitem')).toHaveLength(2)
 
     ws.push({ type: 'agent_thinking', utterance_id: 1, input: 'signs' })
     expect(within(call).getByText(/ASL Bridge is thinking/)).toBeInTheDocument()

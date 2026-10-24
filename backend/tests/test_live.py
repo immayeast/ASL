@@ -226,7 +226,8 @@ class FakeLandmarker:
         self.closed = False
 
     def detect(self, frame, t_ms, index):
-        return FrameLandmarks(index, t_ms, [HandObservation(np.full((21, 3), 0.5, np.float32), "Right", 0.9)])
+        return FrameLandmarks(index, t_ms, [HandObservation(np.full((21, 3), 0.5, np.float32), "Right", 0.9)],
+                              np.full((33, 3), 0.4, np.float32), 0.5, np.full((478, 3), 0.3, np.float32))
 
     def close(self):
         self.closed = True
@@ -272,6 +273,8 @@ def test_websocket_accepts_jpeg_frames(app):
         ws.send_bytes(struct.pack("<d", 1234.0) + jpg.tobytes())
         m = ws.receive_json()
         assert m["type"] == "tracking" and m["hands"] == 1 and len(m["points"][0]) == 21
+        # what the page draws: hands with depth, the upper body, and the face's outline, brows, eyes and lips
+        assert len(m["points"][0][0]) == 3 and len(m["pose"]) == 25 and len(m["face"]) == 70
         ws.send_bytes(struct.pack("<d", 1300.0) + b"GIF89a-not-allowed-here")
         assert ws.receive_json()["code"] == "bad_frame"
         ws.send_text(json.dumps({"type": "stop"}))

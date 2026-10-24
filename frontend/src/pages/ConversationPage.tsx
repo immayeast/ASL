@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FloatingWords, HandOverlay, RoundButton } from '../components/call'
+import { FloatingWords, HandOverlay, LiveGuesses, RoundButton, TrackingStatus } from '../components/call'
 import { SignPlayer } from '../components/SignPlayer'
 import { Button } from '../components/ui'
 import { useConversation, type ChatTurn } from '../hooks/useConversation'
 import { useNow } from '../hooks/useNow'
 import { useSpeech } from '../hooks/useSpeech'
-import { elapsed, pct } from '../lib/format'
+import { elapsed } from '../lib/format'
 import type { AgentReply, ReplyMode, UnderstoodWord } from '../types/api'
 
 const CAPTION_MS = 12_000 // how long the latest exchange stays on screen
@@ -247,7 +247,6 @@ export function ConversationPage() {
       }
     }
   }
-  const top = state.partial?.candidates[0]
   const thinking = conv.thinking > 0
   const spelling = conv.spelling
   const spellFix = () => {
@@ -334,7 +333,7 @@ export function ConversationPage() {
       {on && (
         <div role="dialog" aria-modal="true" aria-label="Conversation call" className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
           <video ref={videoRef} muted playsInline aria-label="Your camera" className="absolute inset-0 h-full w-full object-cover" style={{ transform: 'scaleX(-1)' }} />
-          <HandOverlay points={state.points} signing={state.signing} video={video} />
+          <HandOverlay points={state.points} pose={state.pose} face={state.face} signing={state.signing} video={video} />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 to-transparent" />
 
@@ -344,6 +343,7 @@ export function ConversationPage() {
               {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
             </div>
             <span className="rounded-full bg-black/40 px-3 py-1.5 text-sm tabular-nums backdrop-blur-md" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
+            <TrackingStatus hands={state.hands} pose={!!state.pose} face={!!state.face} model={state.model} agent={conv.agent} agentModel={conv.agentModel} />
             {conv.agent === 'rule' && (
               <span role="note" title="Add ANTHROPIC_API_KEY or OPENROUTER_API_KEY to backend/.env and restart for a real conversation" className="rounded-full bg-amber-400/90 px-3 py-1.5 text-sm font-medium text-black">
                 Offline: canned replies, no language model connected
@@ -360,11 +360,7 @@ export function ConversationPage() {
           )}
 
           <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
-            {state.signing && top && (
-              <p className="rounded-full bg-black/40 px-4 py-1 text-base italic backdrop-blur-md">
-                maybe “{top.english}” <span className="opacity-70">{pct(top.score)}</span>
-              </p>
-            )}
+            {state.signing && state.partial && <LiveGuesses candidates={state.partial.candidates} />}
             <FloatingWords signs={state.signs} now={now} />
             {hint && (
               <p role="status" className="rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">{hint}</p>

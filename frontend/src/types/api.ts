@@ -209,8 +209,9 @@ export interface LiveSentence {
 }
 
 export type LiveMessage =
-  | { type: 'ready'; session_id: string; method: string | null; model_version: string | null; signs: string[]; composer: string; notes: string[] }
-  | { type: 'tracking'; t: number; hands: number; state: 'idle' | 'signing'; activity: number; points?: number[][][] }
+  | { type: 'ready'; session_id: string; method: string | null; model_version: string | null; model_input?: string | null; signs: string[]; composer: string; notes: string[] }
+  // points: each hand's 21 [x, y, depth]; pose: upper body [x, y] (MediaPipe pose 0-24); face: outline, brows, eyes, lips
+  | { type: 'tracking'; t: number; hands: number; state: 'idle' | 'signing'; activity: number; points?: number[][][]; pose?: number[][]; face?: number[][] }
   | { type: 'sign_started'; segment_id: number; start_ms: number }
   | { type: 'partial'; segment_id: number; candidates: LiveCandidate[] }
   | { type: 'sign_discarded'; segment_id: number; reason: string }

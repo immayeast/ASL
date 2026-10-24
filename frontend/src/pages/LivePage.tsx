@@ -128,7 +128,7 @@ export function LivePage() {
       {on && (
         <div role="dialog" aria-modal="true" aria-label="Live translation call" className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
           <video ref={videoRef} muted playsInline aria-label="Live camera preview" className="absolute inset-0 h-full w-full object-cover" style={{ transform: 'scaleX(-1)' }} />
-          <HandOverlay points={state.points} signing={state.signing} video={video} />
+          <HandOverlay points={state.points} pose={state.pose} face={state.face} signing={state.signing} video={video} />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/70 to-transparent" />
 

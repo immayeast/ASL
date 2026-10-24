@@ -57,6 +57,17 @@ class _NoDetector:
         return {}
 
 
+# What the call view draws: the upper body (pose 0-24) and, of the face mesh, its outline, eyebrows, eyes and lips,
+# in the order the page joins them (see OVERLAY_FACE_PARTS in frontend/src/components/call.tsx).
+OVERLAY_POSE = 25
+_FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176,
+              149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+_BROWS = [70, 63, 105, 66, 107, 300, 293, 334, 296, 336]
+_EYES = [33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380]
+_LIPS = [61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91]
+OVERLAY_FACE = np.array(_FACE_OVAL + _BROWS + _EYES + _LIPS)
+
+
 class StreamingLandmarker:
     """MediaPipe hand (and optionally pose) landmarkers in VIDEO mode, kept open for one live session
     so tracking carries over from frame to frame."""
@@ -271,8 +282,10 @@ class LiveTranslator:
             notes.append("No sign model: only the I LOVE YOU handshape can be recognized. Run scripts/download_sign_model.py or train the classifier on the Teach page.")
         labels = (st.get("heads", {}).get("sequence", {}) or {}).get("labels") if self.method == "landmark_classifier" else st.get("supported_signs")
         notes.append("Pause briefly between signs. Captions cover isolated signs from the supported vocabulary only.")
+        body = getattr(rec, "body_version", 0) if self.method == "sign_transformer" else 0
         return {"type": "ready", "session_id": self.session_id, "method": self.method, "model_version": st.get("model_version"),
-                "signs": labels or [], "composer": self.composer.name, "notes": notes}
+                "model_input": f"body-v{body}" if body else None, "signs": labels or [], "composer": self.composer.name,
+                "notes": notes}
 
     # ------------------------------------------------------------------ input
     def _next(self, t_ms: float) -> None:
@@ -322,8 +335,13 @@ class LiveTranslator:
             events = self.segmenter.push(frame)
         tracking = {"type": "tracking", "t": frame.t_ms, "hands": len(frame.landmarks.hands), "state": self.segmenter.state,
                     "activity": round(frame.activity or 0.0, 2)}
-        if with_points:  # let the page draw what the tracker sees (2D points, rounded)
-            tracking["points"] = [np.round(h.landmarks[:, :2], 3).tolist() for h in frame.landmarks.hands]
+        if with_points:  # let the page draw what MediaPipe sees: hands (x, y, depth), upper body and face outline
+            lm = frame.landmarks
+            tracking["points"] = [np.round(h.landmarks[:, :3], 3).tolist() for h in lm.hands]
+            if lm.pose is not None:
+                tracking["pose"] = np.round(lm.pose[:OVERLAY_POSE, :2], 3).tolist()
+            if lm.face is not None and len(lm.face) >= 468:
+                tracking["face"] = np.round(lm.face[OVERLAY_FACE, :2], 3).tolist()
         out.messages.append(tracking)
         for ev in events:
             self._handle(ev, out)

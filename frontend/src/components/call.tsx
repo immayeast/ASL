@@ -10,9 +10,22 @@ const HAND_LINKS = [
 ]
 const WORD_MS = 4500 // how long a floating word stays on screen
 
-/** Draws the hand landmarks the server found, so the signer can see they are being tracked.
- * Points are normalized to the camera frame, which the <video> shows with object-cover. */
-export function HandOverlay({ points, signing, video }: { points: number[][][]; signing: boolean; video: HTMLVideoElement | null }) {
+// MediaPipe pose: shoulders, arms (to the wrists' index points) and the torso's sides
+const POSE_LINKS = [[11, 12], [11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20], [11, 23], [12, 24], [23, 24], [7, 2], [2, 5], [5, 8]]
+// how the face points the server sends join up (backend/app/services/live.py OVERLAY_FACE): [start, length, closed]
+const OVERLAY_FACE_PARTS: [number, number, boolean][] = [[0, 36, true], [36, 5, false], [41, 5, false], [46, 6, true], [52, 6, true], [58, 12, true]]
+const HAND_COLORS = ['45,212,191', '167,139,250'] // teal, violet
+
+export interface Tracked {
+  points: number[][][]
+  pose?: number[][] | null
+  face?: number[][] | null
+}
+
+/** Draws everything MediaPipe found in the frame, so the signer can see what the recognizer reads: both hands
+ * (dots grow as a fingertip comes toward the camera, from MediaPipe's depth), the arms and shoulders, and the
+ * eyebrows, eyes and mouth. Points are normalized to the camera frame, which the <video> shows with object-cover. */
+export function HandOverlay({ points, pose, face, signing, video }: Tracked & { signing: boolean; video: HTMLVideoElement | null }) {
   const ref = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     const c = ref.current
@@ -26,22 +39,102 @@ export function HandOverlay({ points, signing, video }: { points: number[][][]; 
     const scale = Math.max(w / vw, h / vh)
     const [dw, dh] = [vw * scale, vh * scale]
     const [ox, oy] = [(w - dw) / 2, (h - dh) / 2]
-    ctx.strokeStyle = signing ? 'rgba(45,212,191,0.9)' : 'rgba(255,255,255,0.45)'
-    ctx.fillStyle = ctx.strokeStyle
-    ctx.lineWidth = 2
-    for (const hand of points) {
-      const p = hand.map(([x, y]) => [ox + x * dw, oy + y * dh])
-      for (const [a, b] of HAND_LINKS) {
-        if (!p[a] || !p[b]) continue
-        ctx.beginPath()
-        ctx.moveTo(p[a][0], p[a][1])
-        ctx.lineTo(p[b][0], p[b][1])
-        ctx.stroke()
-      }
-      for (const [x, y] of p) ctx.fillRect(x - 2, y - 2, 4, 4)
+    const at = (q: number[]) => [ox + q[0] * dw, oy + q[1] * dh]
+    const line = (a?: number[], b?: number[]) => {
+      if (!a || !b) return
+      ctx.beginPath()
+      ctx.moveTo(a[0], a[1])
+      ctx.lineTo(b[0], b[1])
+      ctx.stroke()
     }
-  }, [points, signing, video])
+    ctx.lineCap = 'round'
+    if (pose) {
+      const p = pose.map(at)
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'
+      ctx.lineWidth = 3
+      for (const [a, b] of POSE_LINKS) line(p[a], p[b])
+    }
+    if (face) {
+      const p = face.map(at)
+      ctx.lineWidth = 1.5
+      OVERLAY_FACE_PARTS.forEach(([start, n, closed], i) => {
+        ctx.strokeStyle = i === 0 ? 'rgba(255,255,255,0.25)' : i <= 2 ? 'rgba(251,191,36,0.9)' : 'rgba(255,255,255,0.6)'
+        for (let k = 0; k < n - (closed ? 0 : 1); k++) line(p[start + k], p[start + ((k + 1) % n)])
+      })
+    }
+    points.forEach((hand, i) => {
+      const color = HAND_COLORS[i % 2]
+      const p = hand.map(at)
+      ctx.strokeStyle = `rgba(${color},${signing ? 0.95 : 0.6})`
+      ctx.fillStyle = ctx.strokeStyle
+      ctx.lineWidth = 2.5
+      for (const [a, b] of HAND_LINKS) line(p[a], p[b])
+      hand.forEach((q, k) => {
+        const r = Math.min(7, Math.max(1.5, 3 - (q[2] ?? 0) * 40)) // nearer the camera than the wrist: bigger
+        ctx.beginPath()
+        ctx.arc(p[k][0], p[k][1], r, 0, 2 * Math.PI)
+        ctx.fill()
+      })
+    })
+  }, [points, pose, face, signing, video])
   return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" style={{ transform: 'scaleX(-1)' }} />
+}
+
+/** What is reading the signs right now: which parts MediaPipe is tracking, the sign model, and the agent. */
+export function TrackingStatus({ hands, pose, face, model, agent, agentModel }: {
+  hands: number; pose: boolean; face: boolean; model: { version: string | null; input: string | null; signs: number } | null
+  agent?: string | null; agentModel?: string | null
+}) {
+  const chip = (on: boolean, label: string) => (
+    <span className={`flex items-center gap-1.5 ${on ? 'text-white' : 'text-white/40'}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${on ? 'bg-teal-400' : 'bg-white/30'}`} aria-hidden="true" />
+      {label}
+    </span>
+  )
+  const llm = agent && agent !== 'rule' ? agent.replace('llm:', '') : null
+  return (
+    <div aria-label="Recognition status" className="flex flex-col gap-1 rounded-2xl bg-black/40 px-3 py-2 text-xs backdrop-blur-md">
+      <div className="flex items-center gap-3">
+        <span className="font-semibold uppercase tracking-wide text-white/60">MediaPipe</span>
+        {chip(hands > 0, hands === 2 ? '2 hands' : hands === 1 ? '1 hand' : 'hands')}
+        {chip(pose, 'body')}
+        {chip(face, 'face')}
+      </div>
+      {model?.version && (
+        <div className="text-white/70">
+          Signs: <span className="text-white">{model.signs} known</span>
+          {model.input ? ` · ${model.input}` : ''}
+        </div>
+      )}
+      {llm && (
+        <div className="text-white/70">
+          Agent: <span className="text-white">{llm === 'openrouter' ? 'OpenRouter' : llm}</span>
+          {agentModel ? ` · ${agentModel}` : ''}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The recognizer's live top guesses while a sign is still being made. */
+export function LiveGuesses({ candidates }: { candidates: { english: string; score: number }[] }) {
+  const top = candidates.slice(0, 3)
+  if (!top.length) return null
+  return (
+    <ol aria-label="Reading the sign" className="flex items-end gap-2 rounded-2xl bg-black/40 px-3 py-2 backdrop-blur-md">
+      {top.map((c, i) => (
+        <li key={c.english} className={`flex min-w-[5rem] flex-col gap-1 ${i === 0 ? 'text-base font-semibold' : 'text-sm opacity-75'}`}>
+          <span className="flex justify-between gap-2">
+            <span>{c.english}</span>
+            <span className="tabular-nums opacity-70">{pct(c.score)}</span>
+          </span>
+          <span className="h-1 rounded-full bg-white/20">
+            <span className="block h-1 rounded-full bg-teal-400" style={{ width: `${Math.round(Math.min(1, c.score) * 100)}%` }} />
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
 }
 
 

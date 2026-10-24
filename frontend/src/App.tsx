@@ -8,14 +8,15 @@ import { InterpretPage } from './pages/InterpretPage'
 import { LivePage } from './pages/LivePage'
 import { TeachPage } from './pages/TeachPage'
 
+// Only the conversation is in the menu for now; the other pages still open by address (#/live, #/interpret, ...).
 const ROUTES = [
-  { path: '/', label: 'Talk' },
-  { path: '/live', label: 'Live captions' },
-  { path: '/interpret', label: 'Interpret a clip' },
-  { path: '/history', label: 'History' },
-  { path: '/evaluation', label: 'Evaluation' },
-  { path: '/teach', label: 'Teach' },
-  { path: '/about', label: 'About & limitations' },
+  { path: '/', label: 'Talk', menu: true },
+  { path: '/live', label: 'Live captions', menu: false },
+  { path: '/interpret', label: 'Interpret a clip', menu: false },
+  { path: '/history', label: 'History', menu: false },
+  { path: '/evaluation', label: 'Evaluation', menu: false },
+  { path: '/teach', label: 'Teach', menu: false },
+  { path: '/about', label: 'About & limitations', menu: false },
 ] as const
 
 function useHashRoute() {
@@ -51,7 +52,7 @@ export default function App() {
           </a>
           <nav aria-label="Main">
             <ul className="flex flex-wrap gap-1 text-sm">
-              {ROUTES.map((r) => (
+              {ROUTES.filter((r) => r.menu || r.path === current.path).map((r) => (
                 <li key={r.path}>
                   <a
                     href={`#${r.path}`}

@@ -48,7 +48,8 @@ class ConversationSession:
     def ready_message(self) -> dict:
         msg = self.tr.ready_message()
         msg["notes"] = [n.replace("Captions cover", "The agent understands") for n in msg["notes"]]
-        msg.update(mode="conversation", agent=self.agent.name, reply_mode=self.agent.reply_mode,
+        msg.update(mode="conversation", agent=self.agent.name, agent_model=getattr(self.agent.provider, "model", None),
+                   reply_mode=self.agent.reply_mode,
                    sign_references=len(self.library.labels()), learn=self.learn,
                    learning=self.learning.stats() if self.learning else None,
                    spell=bool(self.speller and self.speller.available))

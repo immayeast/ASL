@@ -28,16 +28,17 @@ export interface ConversationState {
   replyMode: ReplyMode
   learn: boolean // save corrected signs as training clips
   agent: string | null
+  agentModel: string | null // e.g. the OpenRouter model answering
   hint: { text: string; at: number } | null // "didn't catch that" under the captions
   learned: (LearnedMessage & { at: number }) | null
   canSpell: boolean // the fingerspelling reader is installed
   spelling: SpellingMessage | null // letters being read right now
 }
 
-const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, hint: null, learned: null, canSpell: false, spelling: null }
+const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, agentModel: null, hint: null, learned: null, canSpell: false, spelling: null }
 
 type Action =
-  | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; reply_mode?: ReplyMode; learn?: boolean; spell?: boolean }; at: number }
+  | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; agent_model?: string | null; reply_mode?: ReplyMode; learn?: boolean; spell?: boolean }; at: number }
   | { type: 'you'; text: string; at: number; how?: 'typed' | 'picked' }
   | { type: 'fix'; utteranceId: number; segmentId: number; english: string | null; label: string | null }
   | { type: 'mode'; mode: ReplyMode }
@@ -77,7 +78,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
   const m = a.msg
   switch (m.type) {
     case 'ready':
-      return { ...s, agent: m.agent ?? null, thinking: 0, canSpell: !!m.spell, spelling: null }
+      return { ...s, agent: m.agent ?? null, agentModel: m.agent_model ?? null, thinking: 0, canSpell: !!m.spell, spelling: null }
     case 'agent_thinking':
       return { ...s, thinking: s.thinking + 1 }
     case 'settings':
