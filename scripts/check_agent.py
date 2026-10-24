@@ -35,6 +35,15 @@ def main() -> int:
         print("Set ASL_LLM_PROVIDER=openrouter and OPENROUTER_API_KEY=sk-or-... there, then restart the app.")
         return 1
     print(f"Provider: {provider.name}, model: {getattr(provider, 'model', '?')}")
+    key = getattr(provider, "api_key", "")
+    if provider.name == "openrouter":  # what the key looks like, never the key itself
+        problems = [p for p, bad in (
+            ("it does not start with sk-or-v1-", not key.startswith("sk-or-v1-")),
+            ("it contains spaces", " " in key),
+            ("it contains quotes", any(q in key for q in "\"'")),
+            ("it is still the placeholder from the instructions", "..." in key or "your key" in key.lower()),
+            ("it is shorter than an OpenRouter key", len(key) < 60)) if bad]
+        print(f"OPENROUTER_API_KEY: {len(key)} characters" + (f"; looks wrong: {', '.join(problems)}" if problems else ", looks like an OpenRouter key"))
     agent = ConversationAgent(load_vocabulary(str(settings.vocabulary_path)), provider)
     ok = True
     t0 = time.perf_counter()
