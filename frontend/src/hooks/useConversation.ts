@@ -93,7 +93,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
       return { ...s, spelling: null, turns }
     }
     case 'agent_reply': {
-      const thinking = m.kind === 'greeting' ? s.thinking : Math.max(0, s.thinking - 1)
+      const thinking = Math.max(0, s.thinking - 1) // the greeting too: the agent writes its own opening
       if (m.kind === 'missed') return { ...s, thinking, hint: { text: m.text, at: a.at } }
       let turns = [...s.turns]
       if (m.kind !== 'greeting' && m.confidence !== 'typed') {

@@ -255,6 +255,11 @@ class RuleResponder:
 
 
 # ---------------------------------------------------------------- LLM agent
+OPENING_PROMPT = """The video call has just started and the signer has not signed anything yet. Open the conversation: greet
+them warmly in one or two short sentences and ask one easy question they can answer with everyday signs (how they are,
+their name, what they would like to talk about). Offer 2-3 short suggestions they could tap. Answer by calling the reply
+tool with an empty "understood" and no choices."""
+
 SYSTEM_PROMPT = """You are ASL Bridge, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
 A sign recognizer turns each utterance into ASL glosses (one per sign, in signing order). It recognizes isolated signs from a fixed
 vocabulary (a few hundred everyday signs) and is right about two times in three on the first guess and five times in six
@@ -366,9 +371,24 @@ class ConversationAgent:
 
     # ------------------------------------------------------------------ public
     def greeting(self) -> AgentReply:
-        text, gloss = GREETING
-        self.memory.add("agent", "greeting", text, gloss)
-        return AgentReply(0, "greeting", text, list(gloss), self.name)
+        """The agent opens the call. With a language model it writes its own opening (and quick replies to tap);
+        without one, or when the model fails, a fixed greeting."""
+        reply = None
+        if self.provider is not None:
+            try:
+                call = self.provider.choose_tool(self._system(), OPENING_PROMPT, [TOOLS["reply"]])
+                if call.name != "reply":
+                    raise InvalidAction(f"unexpected tool '{call.name}'")
+                reply = self._validate_reply(UserInput(0, "text", text=""), call.arguments)
+                reply.kind, reply.understood = "greeting", None
+                reply.steps = [{"tool": "reply", "summary": reply.text[:80]}]
+            except (ProviderError, NoToolCall, InvalidAction) as e:
+                log.info("the agent's opening fell back to the fixed greeting: %s", e)
+        if reply is None:
+            text, gloss = GREETING
+            reply = AgentReply(0, "greeting", text, list(gloss), self.name)
+        self.memory.add("agent", "greeting", reply.text, reply.gloss)
+        return reply
 
     def set_reply_mode(self, mode: str) -> None:
         if mode not in REPLY_MODE_NOTE:

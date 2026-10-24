@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     # LLM planner (optional). "rule" uses the local policy planner only.
     llm_provider: Literal["auto", "anthropic", "openrouter", "rule"] = "auto"
     anthropic_model: str = "claude-opus-5-5"
-    openrouter_model: str = "anthropic/claude-opus-5.5"
+    openrouter_model: str = "openai/gpt-6-luna"
     # The conversation agent answers someone waiting on a live call; set these to a faster model for it (for example
     # claude-haiku-5-5 / anthropic/claude-haiku-5.5). Empty = the planner's model above.
     conversation_anthropic_model: str = ""

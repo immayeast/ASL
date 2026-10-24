@@ -18,6 +18,7 @@ from ..vision.recognizer import load_demo_scenarios
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
+GREET = "greet"  # queued first on a conversation socket: the agent opens the call
 
 
 def svc(request: Request):
@@ -272,7 +273,10 @@ async def conversation(ws: WebSocket):
             try:
                 if inp is None:
                     return
-                reply = await run_in_threadpool(conv.respond, inp)
+                if inp == GREET:
+                    reply = await run_in_threadpool(conv.greeting)
+                else:
+                    reply = await run_in_threadpool(conv.respond, inp)
                 await send(reply)
             except Exception:  # the socket may have closed while the agent was answering
                 log.debug("could not deliver agent reply %s", getattr(inp, "utterance_id", None), exc_info=True)
@@ -287,7 +291,9 @@ async def conversation(ws: WebSocket):
     worker = asyncio.create_task(agent_worker())
     try:
         await send(conv.ready_message())
-        await send(await run_in_threadpool(conv.greeting))
+        # the agent opens the call; with a language model that takes a moment, so it runs like any other turn
+        await send({"type": "agent_thinking", "utterance_id": 0, "input": "opening"})
+        turns.put_nowait(GREET)
         while True:
             m = await ws.receive()
             if m["type"] == "websocket.disconnect":

@@ -264,7 +264,7 @@ export interface AgentReply {
 
 export type ConversationMessage =
   | AgentReply
-  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' }
+  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' | 'opening' }
   | { type: 'settings'; reply_mode: ReplyMode; learn?: boolean }
   | LearnedMessage
   | SpellingMessage

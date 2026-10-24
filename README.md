@@ -280,7 +280,7 @@ Put your key in `.env` (never in chat or commits). For OpenRouter:
 ```bash
 ASL_LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=...                       # from https://openrouter.ai/keys
-ASL_OPENROUTER_MODEL=anthropic/claude-opus-5.5   # any model with tool calling
+ASL_OPENROUTER_MODEL=openai/gpt-6-luna   # any model with tool calling
 ```
 
 Or Anthropic directly with `ASL_LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. With `auto` (the default) the app

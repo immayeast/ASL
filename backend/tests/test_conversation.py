@@ -64,6 +64,18 @@ def test_gloss_from_text_keeps_signable_words_in_order(vocab):
     assert gloss_from_text("Hello! Thank you for the water.", vocab) == ["HELLO", "THANK_YOU", "WATER"]
 
 
+def test_llm_agent_opens_the_call_itself_and_falls_back_to_the_fixed_greeting(vocab):
+    p = ScriptedProvider(("reply", {"text": "Hi there! How are you today?", "understood": "", "asl_gloss": ["HELLO", "HOW", "YOU"],
+                                    "suggestions": ["Good", "Tired"]}))
+    a = ConversationAgent(vocab, p)
+    g = a.greeting()
+    assert g.kind == "greeting" and g.text == "Hi there! How are you today?" and g.agent == "llm:fake"
+    assert g.suggestions == ["Good", "Tired"] and g.understood is None and "has just started" in p.prompts[0]
+    assert a.memory.turns[-1].text == "Hi there! How are you today?"
+    down = ConversationAgent(vocab, ScriptedProvider(ProviderError("HTTP 500")))
+    assert down.greeting().text.startswith("Hi! I'm ASL Bridge")
+
+
 # ---------------------------------------------------------------- rule agent (no LLM)
 def test_rule_agent_greets_replies_and_remembers_turns(vocab):
     a = ConversationAgent(vocab)
@@ -219,6 +231,7 @@ def test_conversation_socket_answers_signs_text_and_choices(app):
     with TestClient(app) as c, c.websocket_connect("/api/conversation") as ws:
         ready = ws.receive_json()
         assert ready["type"] == "ready" and ready["mode"] == "conversation" and ready["agent"] == "rule"
+        assert ws.receive_json() == {"type": "agent_thinking", "utterance_id": 0, "input": "opening"}
         hello = ws.receive_json()
         assert hello["type"] == "agent_reply" and hello["kind"] == "greeting" and hello["signs"][0]["label"] == "HELLO"
         for t, fl in stream(["HELLO"], seed=1).frames:
@@ -350,7 +363,7 @@ def test_conversation_socket_reads_fingerspelling_for_a_name_or_a_word(app):
         app.state.service.fingerspell = speller
         with c.websocket_connect("/api/conversation") as ws:
             assert ws.receive_json()["spell"] is True
-            ws.receive_json()  # greeting
+            receive_until(ws, "agent_reply")  # the agent's opening
             ws.send_text(json.dumps({"type": "spell", "on": True}))
             assert receive_until(ws, "spelling")[-1] == {"type": "spelling", "on": True, "text": "", "target": None}
             for t, fl in stream(["HELLO"], seed=2).frames[:40]:
