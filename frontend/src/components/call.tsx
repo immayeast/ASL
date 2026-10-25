@@ -81,6 +81,8 @@ export function HandOverlay({ points, pose, face, signing, video }: Tracked & { 
 }
 
 /** What is reading the signs right now: which parts MediaPipe is tracking, the sign model, and the agent. */
+const PROVIDER_LABEL: Record<string, string> = { openrouter: 'OpenRouter', workshop: 'NYU workshop', anthropic: 'Anthropic' }
+
 export function TrackingStatus({ hands, pose, face, model, agent, agentModel }: {
   hands: number; pose: boolean; face: boolean; model: { version: string | null; input: string | null; signs: number } | null
   agent?: string | null; agentModel?: string | null
@@ -93,7 +95,7 @@ export function TrackingStatus({ hands, pose, face, model, agent, agentModel }: 
   )
   const llm = agent && agent !== 'rule' ? agent.replace('llm:', '') : null
   return (
-    <div aria-label="Recognition status" className="flex flex-col gap-1 rounded-2xl bg-black/40 px-3 py-2 text-xs backdrop-blur-md">
+    <div aria-label="Recognition status" className="flex flex-col gap-0.5 rounded-xl bg-black/20 px-2.5 py-1.5 text-[11px] opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
       <div className="flex items-center gap-3">
         <span className="font-semibold uppercase tracking-wide text-white/60">MediaPipe</span>
         {chip(hands > 0, hands === 2 ? '2 hands' : hands === 1 ? '1 hand' : 'hands')}
@@ -108,7 +110,7 @@ export function TrackingStatus({ hands, pose, face, model, agent, agentModel }: 
       )}
       {llm && (
         <div className="text-white/70">
-          Agent: <span className="text-white">{llm === 'openrouter' ? 'OpenRouter' : llm}</span>
+          Agent: <span className="text-white">{PROVIDER_LABEL[llm] ?? llm}</span>
           {agentModel ? ` · ${agentModel}` : ''}
         </div>
       )}
@@ -116,7 +118,6 @@ export function TrackingStatus({ hands, pose, face, model, agent, agentModel }: 
   )
 }
 
-/** The recognizer's live top guesses while a sign is still being made. */
 /** Guesses while a sign is still being signed. A confident early guess shows as the word itself. */
 export function LiveGuesses({ candidates, confident = false }: { candidates: { english: string; score: number }[]; confident?: boolean }) {
   const top = candidates.slice(0, 3)

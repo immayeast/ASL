@@ -1,6 +1,6 @@
 # Architecture
 
-ASL Bridge is a FastAPI backend and a React web app. Recognition runs locally (MediaPipe landmarks and a
+ASL Conversation Agent is a FastAPI backend and a React web app. Recognition runs locally (MediaPipe landmarks and a
 scikit-learn classifier). An optional LLM can act as the planner, but it only receives a short text summary
 of the evidence, never media.
 

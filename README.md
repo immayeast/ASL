@@ -1,10 +1,10 @@
-# ASL Bridge
+# ASL Conversation Agent
 
 An agentic interpreter for **isolated American Sign Language signs**. You upload a short video or image (or
 record one with the webcam), and the system returns the English word with an honest confidence. When the evidence
 is weak it looks again, asks the signer to confirm, or declines.
 
-> ASL Bridge recognizes one sign at a time from a 15-sign vocabulary. It is a course project, not a translator,
+> ASL Conversation Agent recognizes one sign at a time from a 15-sign vocabulary. It is a course project, not a translator,
 > and must not be used where a wrong word matters. See [docs/limitations.md](docs/limitations.md).
 
 Vocabulary: HELLO, THANK YOU, PLEASE, SORRY, YES, NO, HELP, MORE, WATER, EAT, BATHROOM, NAME, GOOD, FRIEND,
@@ -147,6 +147,13 @@ app reads the sign in progress every 250 ms, and when two guesses in a row agree
 reading is the one the agent gets. A sentence ends 0.5 s after a confident sign (0.8 s otherwise), and as soon as the
 hands are lowered: out of the picture, or resting still at its bottom edge.
 
+**Sign locations.** Where a sign is made relative to the face (forehead, eyes, mouth, chin, chest or to the side) is one
+of ASL's parameters. After training, every sign's usual location is measured from its training clips on a grid
+centred on the nose, in shoulder widths. The recognizer then reweights its probabilities by how well the location of
+the sign just made matches each candidate's. How much this counts is picked on the val split, and it stays off (weight
+0) when it does not help; the report shows test top-1 with it as "checked against sign locations". The face's other
+cue, the eyebrows (raised for a yes/no question, lowered for a wh-question), is measured live and passed to the agent.
+
 ### Fingerspelling
 
 Names and words the sign model gets wrong can be fingerspelled. `scripts/train_fingerspelling.py` trains a reader on
@@ -202,7 +209,7 @@ written to `backend/data/models/sign_classifier.joblib` and picked up without a 
 
 ## Talk with the agent (signed conversation)
 
-The **Talk** page (the start page) is a video call with the agent. You sign, pause, and ASL Bridge answers: as a
+The **Talk** page (the start page) is a video call with the agent. You sign, pause, and ASL Conversation Agent answers: as a
 caption and spoken aloud (**Words**), or played back as signs in its own video tile (**ASL**). It uses the same
 camera stream, segmentation and recognizer (the pretrained 250-sign model when installed) as live translation (`WS /api/conversation`), but each utterance goes to a
 conversation agent instead of the sentence composer.

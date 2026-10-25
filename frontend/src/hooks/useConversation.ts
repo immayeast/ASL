@@ -115,7 +115,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
       }
       turns.push({ id: nextId(), who: 'agent', at: a.at, reply: m })
       turns = turns.slice(-100)
-      return { ...s, turns, thinking, hint: null }
+      return { ...s, turns, thinking, hint: null, agentModel: m.agent_model ?? s.agentModel }
     }
   }
   return s

@@ -48,15 +48,22 @@ class ConversationSession:
     def ready_message(self) -> dict:
         msg = self.tr.ready_message()
         msg["notes"] = [n.replace("Captions cover", "The agent understands") for n in msg["notes"]]
-        msg.update(mode="conversation", agent=self.agent.name, agent_model=getattr(self.agent.provider, "model", None),
+        msg.update(mode="conversation", agent=self.agent.name, agent_model=self._model(),
                    reply_mode=self.agent.reply_mode,
                    sign_references=len(self.library.labels()), learn=self.learn,
                    learning=self.learning.stats() if self.learning else None,
                    spell=bool(self.speller and self.speller.available))
         return msg
 
+    def _model(self) -> str | None:
+        """The language model's name, once it is known (the workshop's comes with its first answer)."""
+        model = getattr(self.agent.provider, "model", None)
+        return None if model in (None, "", "workshop selection") else model
+
     def reply_message(self, reply: AgentReply) -> dict:
-        return {"type": "agent_reply", **reply.as_dict(), "signs": plan_signs(reply.gloss, self.agent.vocab, self.library)}
+        model = self._model() if reply.agent.startswith("llm:") else None  # the model that wrote this reply
+        return {"type": "agent_reply", **reply.as_dict(), "agent_model": model,
+                "signs": plan_signs(reply.gloss, self.agent.vocab, self.library)}
 
     def greeting(self) -> dict:
         with self._lock:

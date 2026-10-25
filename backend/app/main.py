@@ -41,7 +41,7 @@ def create_app(settings: Settings | None = None, service: InterpretationService 
     load_dotenv(REPO_DIR / ".env")
     load_dotenv(BACKEND_DIR / ".env")
     settings = settings or get_settings()
-    app = FastAPI(title="ASL Bridge API", version="0.1.0")
+    app = FastAPI(title="ASL Conversation Agent API", version="0.1.0")
     app.state.service = service or InterpretationService(settings)
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
                        allow_methods=["*"], allow_headers=["*"])

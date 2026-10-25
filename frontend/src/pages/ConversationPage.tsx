@@ -184,8 +184,11 @@ function ModeSwitch({ value, onChange, dark = false }: { value: ReplyMode; onCha
 /** The agent's side of the call: its avatar, or its reply played as signs. */
 function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | null; mode: ReplyMode; thinking: boolean; speaking: boolean }) {
   const signing = mode === 'asl' && reply && reply.signs.length > 0 && !thinking
+  // signing back is the agent's main way of answering, so it gets a large share of the screen; in words mode the
+  // reply is the big caption and the tile is just a small sign of who is on the call
+  const size = mode === 'asl' ? 'h-[42vh] w-[min(46vw,24rem)] sm:h-[60vh] sm:w-[min(40vw,30rem)]' : 'h-32 w-28 sm:h-44 sm:w-40'
   return (
-    <section aria-label="ASL Bridge" className="absolute right-3 top-16 flex h-48 w-36 flex-col overflow-hidden rounded-3xl bg-stone-900/85 shadow-2xl ring-1 ring-white/10 backdrop-blur-md sm:right-6 sm:top-20 sm:h-80 sm:w-64">
+    <section aria-label="ASL Conversation Agent" className={`absolute right-3 top-14 flex flex-col overflow-hidden rounded-3xl bg-stone-900/85 shadow-2xl ring-1 ring-white/10 backdrop-blur-md sm:right-6 sm:top-16 ${size}`}>
       <div className="relative min-h-0 flex-1">
         {signing ? (
           <SignPlayer key={`${reply.utterance_id}-${reply.text}`} items={reply.signs} />
@@ -197,13 +200,13 @@ function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | nu
                 🤟
               </div>
             </div>
-            <p className="text-xs opacity-75" aria-live="polite">{thinking ? 'Thinking…' : speaking ? 'Speaking…' : 'Watching you sign'}</p>
+            <p className="text-xs opacity-75" aria-live="polite">{thinking ? 'Thinking…' : speaking ? 'Speaking aloud…' : 'Watching you sign'}</p>
           </div>
         )}
       </div>
-      <p className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-xs">
-        <span className="font-semibold">ASL Bridge</span>
-        <span className="hidden opacity-60 sm:inline">{mode === 'asl' ? 'replies in ASL' : 'replies in words'}</span>
+      <p className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-1.5 text-[11px] opacity-70">
+        <span className="truncate font-semibold">ASL Conversation Agent</span>
+        <span className="hidden sm:inline">{mode === 'asl' ? 'signs back' : 'replies in words'}</span>
       </p>
     </section>
   )
@@ -211,7 +214,7 @@ function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | nu
 
 export function ConversationPage() {
   const speech = useSpeech()
-  const [voice, setVoice] = useState(true)
+  const [voice, setVoice] = useState(false) // captions and signs come first; speech is for hearing people nearby
   const [forgot, setForgot] = useState<'idle' | 'done' | 'failed'>('idle')
   const forget = () => api.forgetConversations().then(() => setForgot('done'), () => setForgot('failed'))
   const [showChat, setShowChat] = useState(false)
@@ -291,10 +294,10 @@ export function ConversationPage() {
       <div className="mx-auto max-w-2xl space-y-6 rounded-3xl border border-line bg-white p-6 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-10">
         <div aria-hidden="true" className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-teal-200 to-teal-600 text-3xl">🤟</div>
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold tracking-tight">Talk with ASL Bridge</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Talk with the ASL Conversation Agent</h2>
           <p className="text-sm text-muted">
-            A video call with an agent that understands your signs. Sign, pause, and it answers in words and voice, or signs back. When it is not
-            sure what you signed, it answers its best guess and you can tap any word of your caption to fix it. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
+            A video call with an agent that understands your signs. Sign, then lower your hands, and it answers in large captions or signs back.
+            When it is not sure what you signed, it answers its best guess and you can tap any word of your caption to fix it. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
           </p>
         </div>
         {state.error && !on && (
@@ -309,7 +312,7 @@ export function ConversationPage() {
             </span>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={voice && speech.supported} disabled={!speech.supported} onChange={(e) => setVoice(e.target.checked)} />
-              Speak replies aloud
+              Also speak replies aloud (for hearing people nearby)
             </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={conv.learn} onChange={(e) => c.setLearn(e.target.checked)} />
@@ -320,7 +323,7 @@ export function ConversationPage() {
             Start conversation
           </Button>
           <p className="text-xs text-muted">
-            The agent remembers what you talked about from call to call, on this computer only.{' '}
+            The agent remembers what you talked about from call to call. It is kept on this computer and sent to the language model with each turn.{' '}
             {forgot === 'done' ? (
               <span role="status">Forgotten.</span>
             ) : (
@@ -331,7 +334,8 @@ export function ConversationPage() {
           </p>
         </div>
         <p className="text-xs text-muted">
-          Camera frames are processed in memory and never stored. Only recognized sign names and your typed text reach the language model. With learning on,
+          Camera frames are processed in memory and never stored. The language model gets the recognized sign names with their alternatives, whether your eyebrows
+          marked a question, your typed text and what the agent remembers; never video or images. With learning on,
           a sign you correct is saved on this computer as hand, body and face points (not video) to train the model on your signing.
         </p>
       </div>
@@ -350,15 +354,15 @@ export function ConversationPage() {
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 to-transparent" />
 
-          <div className="absolute left-0 top-0 flex items-center gap-2 p-4 sm:p-6">
-            <div className="flex items-center gap-2 rounded-full bg-black/40 px-3 py-1.5 text-sm font-medium backdrop-blur-md">
+          <div className="absolute left-0 top-0 flex items-start gap-2 p-3 text-xs sm:p-5">
+            <div className="flex items-center gap-2 rounded-full bg-black/20 px-2.5 py-1 opacity-70">
               <span className={`h-2.5 w-2.5 rounded-full ${state.signing ? 'animate-pulse bg-teal-400' : state.hands ? 'bg-white' : 'bg-stone-500'}`} aria-hidden="true" />
               {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
             </div>
-            <span className="rounded-full bg-black/40 px-3 py-1.5 text-sm tabular-nums backdrop-blur-md" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
+            <span className="rounded-full bg-black/20 px-2.5 py-1 tabular-nums opacity-50" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
             <TrackingStatus hands={state.hands} pose={!!state.pose} face={!!state.face} model={state.model} agent={conv.agent} agentModel={conv.agentModel} />
             {conv.agent === 'rule' && (
-              <span role="note" title="Add ANTHROPIC_API_KEY or OPENROUTER_API_KEY to backend/.env and restart for a real conversation" className="rounded-full bg-amber-400/90 px-3 py-1.5 text-sm font-medium text-black">
+              <span role="note" title="Set ASL_LLM_PROVIDER with WORKSHOP_TOKEN, OPENROUTER_API_KEY or ANTHROPIC_API_KEY in .env and restart for a real conversation" className="rounded-full bg-amber-400/80 px-2.5 py-1 font-medium text-black">
                 Offline: canned replies, no language model connected
               </span>
             )}
@@ -372,7 +376,7 @@ export function ConversationPage() {
             </p>
           )}
 
-          <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
+          <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${conv.replyMode === 'asl' ? 'sm:pr-[42vw]' : ''} ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
             {state.signing && state.partial && <LiveGuesses candidates={state.partial.candidates} confident={state.partial.confident} />}
             <FloatingWords signs={state.signs} now={now} />
             {hint && (
@@ -384,7 +388,7 @@ export function ConversationPage() {
               </p>
             )}
             {lastYou && (recent(lastYou) || (fixing && fixing.utteranceId === lastYou.utteranceId)) && (
-              <p className="max-w-[min(92%,40rem)] rounded-2xl bg-black/40 px-4 py-1.5 text-base backdrop-blur-md">
+              <p className="max-w-[min(92%,44rem)] rounded-2xl bg-black/45 px-4 py-2 text-lg backdrop-blur-md sm:text-xl">
                 <span className="opacity-60">You: </span>
                 {lastYou.how === 'signed' ? <Words turn={lastYou} fixing={fixing} onPick={pick} /> : lastYou.text}
                 {lastYou.face && (
@@ -407,14 +411,19 @@ export function ConversationPage() {
               </div>
             )}
             {thinking ? (
-              <p className="rounded-2xl bg-black/55 px-5 py-2.5 text-base opacity-80 backdrop-blur-md">
-                ASL Bridge is thinking<span className="animate-pulse">…</span>
+              <p role="status" className="flex items-center gap-3 rounded-3xl bg-black/55 px-6 py-3 text-lg backdrop-blur-md sm:text-xl">
+                <span className="sr-only">The agent is thinking</span>
+                <span aria-hidden="true" className="flex gap-1.5">
+                  {[0, 150, 300].map((d) => <span key={d} className="h-3 w-3 animate-bounce rounded-full bg-teal-300" style={{ animationDelay: `${d}ms` }} />)}
+                </span>
+                <span aria-hidden="true" className="opacity-80">Agent is thinking</span>
               </p>
             ) : (
-              lastAgent && lastAgentRecent && (
-                <p aria-live="polite" className="max-w-[min(92%,48rem)] rounded-2xl bg-white/90 px-6 py-3 text-center text-xl font-medium leading-snug text-ink shadow-xl sm:text-2xl">
-                  {lastAgent.text}
-                </p>
+              lastAgent && (
+                <div aria-live="polite" className="max-w-[min(94%,56rem)] rounded-3xl bg-white/95 px-6 py-4 text-center text-ink shadow-2xl sm:px-8 sm:py-5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Agent</p>
+                  <p className="text-2xl font-semibold leading-snug sm:text-4xl">{lastAgent.text}</p>
+                </div>
               )
             )}
             {!thinking && lastAgentRecent && lastAgent?.fallback_reason && (
@@ -422,10 +431,10 @@ export function ConversationPage() {
                 The language model did not answer, so this is an offline reply: {lastAgent.fallback_reason}
               </p>
             )}
-            {!thinking && !spelling && lastAgentRecent && !!lastAgent?.suggestions?.length && (
+            {!thinking && !spelling && !!lastAgent?.suggestions?.length && (
               <div role="group" aria-label="Quick replies" className="flex flex-wrap justify-center gap-2">
                 {lastAgent.suggestions.map((s) => (
-                  <button key={s} type="button" onClick={() => c.sendText(s, 'picked')} className="rounded-full bg-black/50 px-4 py-1.5 text-sm backdrop-blur-md hover:bg-black/70">
+                  <button key={s} type="button" onClick={() => c.sendText(s, 'picked')} className="rounded-full bg-black/55 px-5 py-2 text-base backdrop-blur-md hover:bg-black/75">
                     {s}
                   </button>
                 ))}

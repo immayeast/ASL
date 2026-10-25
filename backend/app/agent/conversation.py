@@ -44,7 +44,7 @@ from .signing import FS_PREFIX, gloss_from_text, normalize, word_index
 log = logging.getLogger(__name__)
 
 MAX_FACTS = 20
-MAX_TURNS_IN_CONTEXT = 24
+MAX_TURNS_IN_CONTEXT = 12
 MAX_TOPICS = 30  # topics of this and earlier calls, each with a running summary
 MAX_OPEN_THREADS = 5  # things the agent means to come back to
 MAX_EARLIER_TURNS = 10  # turns of the previous call shown when a new call starts
@@ -162,14 +162,16 @@ class ConversationMemory:
     def context(self) -> dict:
         ctx = {
             "facts_about_signer": self.facts,
-            "topics_so_far": [{"topic": t["topic"], "summary": t["summary"], "when": t["when"]} for t in self.topics[-15:]],
+            # the current topic up front and the rest as background, so the agent follows where the signer is now
+            "current_topic": ({"topic": self.topics[-1]["topic"], "summary": self.topics[-1]["summary"]} if self.topics else None),
+            "earlier_topics": [{"topic": t["topic"], "summary": t["summary"], "when": t["when"]} for t in self.topics[-13:-1]],
             "open_threads": self.open_threads,
             "recent_turns": [{"who": "signer" if t.role == "user" else "you", "kind": t.kind, "text": t.text}
                              for t in self.turns[-MAX_TURNS_IN_CONTEXT:]],
             "missed_in_a_row": self.repeat_streak,
             "signer_corrected_before": self.corrections[-10:],
         }
-        if self.earlier:
+        if self.earlier and len(self.turns) < 6:  # only while this call is getting started
             ctx["end_of_previous_call"] = {"when": self.earlier_when, "turns": self.earlier}
         return ctx
 
@@ -237,7 +239,7 @@ def _word(s: UtteranceSign, label: str | None, english: str | None, source: str)
 
 
 # ---------------------------------------------------------------- rule responder
-GREETING = ("Hi! I'm ASL Bridge. Sign to me and pause when you're done. I'll answer in words or in signs.",
+GREETING = ("Hi! I'm the ASL Conversation Agent. Sign to me and lower your hands when you're done. I'll answer in words or in signs.",
             ["HELLO"])
 
 # (any of these labels, replies to rotate through). First match wins; order matters. A reply used in the last few
@@ -245,7 +247,7 @@ GREETING = ("Hi! I'm ASL Bridge. Sign to me and pause when you're done. I'll ans
 PHRASES: list[tuple[set[str], list[tuple[str, list[str]]]]] = [
     ({"I_LOVE_YOU"}, [("I love you too!", ["I_LOVE_YOU"])]),
     ({"BYE"}, [("Bye! Talk to you later.", ["BYE", "TALK", "LATER"]), ("See you soon!", ["SEE", "LATER"])]),
-    ({"NAME"}, [("My name is ASL Bridge. What's your name?", ["MY", "NAME", "FS:BRIDGE", "FS:YOUR", "NAME", "FS:WHAT"]),
+    ({"NAME"}, [("I'm the ASL Conversation Agent. What's your name?", ["FS:ASL", "FS:AGENT", "FS:YOUR", "NAME", "FS:WHAT"]),
                 ("Nice to meet you. You can fingerspell your name with the Spell button.", ["HAPPY", "MEET", "YOU"])]),
     ({"THANK_YOU"}, [("You're welcome! Happy to help.", ["HAPPY", "HELP"]), ("Anytime.", ["FINE"])]),
     ({"SORRY"}, [("That's okay, no problem.", ["FINE"]), ("No worries at all.", ["FINE"])]),
@@ -323,10 +325,9 @@ shows you have talked before, greet them as someone you know (by name if you kno
 open thread or the last topic. Otherwise ask how they are, their name, or what they would like to talk about. Offer 2-3 short
 suggestions they could tap. Answer by calling the reply tool with an empty "understood" and no choices."""
 
-SYSTEM_PROMPT = """You are ASL Bridge, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
+SYSTEM_PROMPT = """You are the ASL Conversation Agent, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
 A sign recognizer turns each utterance into ASL glosses (one per sign, in signing order). It recognizes isolated signs from a fixed
-vocabulary (a few hundred everyday signs) and is right about two times in three on the first guess and five times in six
-within its top five, so what you receive is a rough, telegraphic version of what was signed. ASL grammar differs from English
+vocabulary (a few hundred everyday signs) and {accuracy}, so what you receive is a rough, telegraphic version of what was signed. ASL grammar differs from English
 (topic first, no articles, little tense marking), so rebuild the English meaning rather than reading the glosses word by word.
 Sometimes the signer types instead.
 
@@ -337,16 +338,19 @@ other readings of the utterance if the signs are uncertain, a few things the sig
 durable fact about the signer (their name, a preference, what they need), the "topic" of this exchange with a running
 "topic_summary", and your "open_threads". The signer is waiting on a live call, so reply right away.{lookup_note}
 
-Rules for building the conversation up (it should feel like talking to someone who remembers):
-- Use everything in "Conversation so far": facts_about_signer, topics_so_far (with what was said about each, including in
-  earlier calls), open_threads, end_of_previous_call and recent_turns. Connect what the signer says now to what came before
-  ("Is that for the trip to Boston you mentioned?"), and never ask for something you already know.
-- "topic": two to five words for what this exchange is about. Keep the same wording while the topic continues; when the signer
-  goes back to an earlier topic, reuse its name and pick it up where it was. "topic_summary": one or two sentences of what has been
-  said about this topic so far, including this turn, so it can be recalled later.
-- "open_threads": the full list (at most 5) of things worth coming back to: a plan they mentioned, a question left unanswered,
-  something to ask about next time. Drop ones that are done. When the current topic winds down, or the signer seems unsure what to
-  say, bring one of them up naturally.
+Rules for following the conversation (it should feel like talking to a person who listens and remembers):
+- The signer leads. When they bring up something new, go with it completely: answer it, ask about it, and let it become the
+  conversation. Do not steer back to an earlier topic, link the new one to an old one, or mention an open thread while the signer
+  is talking about something else. Only the latest few turns decide what you talk about.
+- Memory is background, so you never ask for something you already know and can recognise what they refer to: facts_about_signer,
+  current_topic, earlier_topics (with what was said about each, also in earlier calls), open_threads, end_of_previous_call and
+  recent_turns. Bring up something earlier only when the signer refers to it, or when the conversation has clearly run out (they
+  signed something like OK, FINE or NOTHING, or seem unsure what to say), and then at most once.
+- "topic": two to five words for what this exchange is about. When the signer changes subject, give it a new topic. Keep the same
+  wording while it continues; when the signer goes back to an earlier topic, reuse its name. "topic_summary": one or two sentences of
+  what has been said about this topic so far, including this turn.
+- "open_threads": the full list (at most 5) of things worth coming back to another time: a plan they mentioned, a question left
+  unanswered. Drop ones that are done, ones the signer moved away from, and any you already brought up.
 
 Rules for understanding:
 - Signs marked "accepted" must be kept as signed. For signs marked "uncertain", pick the candidate that fits the conversation, or null
@@ -437,8 +441,10 @@ TOOLS = {
 
 
 class ConversationAgent:
-    def __init__(self, vocab: dict, provider: LLMProvider | None = None, max_steps: int = 4, memory_path: Path | None = None):
+    def __init__(self, vocab: dict, provider: LLMProvider | None = None, max_steps: int = 4, memory_path: Path | None = None,
+                 accuracy: tuple[float, float] | None = None):
         self.vocab = vocab
+        self.accuracy = accuracy  # the sign model's measured (top-1, top-5), so the prompt states it truthfully
         self.provider = provider
         self.max_steps = max_steps
         self.memory = ConversationMemory()
@@ -664,7 +670,12 @@ class ConversationAgent:
     def _system(self) -> str:
         labels = [s["label"] for s in self.vocab["signs"]]
         vocabulary = ", ".join(labels) if not self._large_vocab else f"{len(labels)} signs; use lookup_signs to check words."
-        return SYSTEM_PROMPT.format(reply_mode=REPLY_MODE_NOTE[self.reply_mode], vocabulary=vocabulary,
+        if self.accuracy:
+            accuracy = (f"is right {self.accuracy[0]:.0%} of the time on the first guess and {self.accuracy[1]:.0%} within its top five "
+                        "(measured on signers it never trained on)")
+        else:
+            accuracy = "makes mistakes: the right sign is often only among its other candidates"
+        return SYSTEM_PROMPT.format(reply_mode=REPLY_MODE_NOTE[self.reply_mode], vocabulary=vocabulary, accuracy=accuracy,
                                     lookup_note=LOOKUP_NOTE if self._large_vocab else "")
 
     @property

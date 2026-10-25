@@ -137,7 +137,7 @@ class OpenRouterProvider(LLMProvider):
             # without reasoning)
             "reasoning": {"effort": "low", "exclude": True},
         }
-        headers = {"Authorization": f"Bearer {self.api_key}", "X-Title": "ASL Bridge"}
+        headers = {"Authorization": f"Bearer {self.api_key}", "X-Title": "ASL Conversation Agent"}
         try:
             r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=headers, timeout=self.timeout_s)
         except httpx.HTTPError as e:

@@ -35,7 +35,7 @@ export default function App() {
   const { system, error, refresh } = useSystem()
   const current = ROUTES.find((r) => r.path === route) ?? ROUTES[0]
   useEffect(() => {
-    document.title = `${current.label} · ASL Bridge`
+    document.title = `${current.label} · ASL Conversation Agent`
   }, [current])
   return (
     <div className="min-h-screen">
@@ -48,7 +48,7 @@ export default function App() {
             <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-lg bg-ink text-sm text-white">
               ⟷
             </span>
-            ASL Bridge
+            ASL Conversation Agent
           </a>
           <nav aria-label="Main">
             <ul className="flex flex-wrap gap-1 text-sm">

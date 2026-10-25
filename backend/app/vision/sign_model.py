@@ -377,6 +377,64 @@ def _fill_gaps(frames: np.ndarray, max_gap: int = MAX_GAP) -> np.ndarray:
     return frames
 
 
+# Where the hands are relative to the face: a grid centred on the nose, in shoulder widths (cells of 0.4: about the
+# height of a face), with the dominant hand mirrored to the same side as in body_window. Each hand's time in each cell
+# is a sign's "location" (forehead, eyes, mouth, chin, chest, side), one of ASL's parameters. The training script
+# builds every sign's average location from its training clips; the recognizer can then favour
+# candidates whose usual location matches where this sign was made (see location_rescore).
+LOC_COLS, LOC_ROWS, LOC_CELL = 5, 6, 0.4
+LOC_X0, LOC_Y0 = -LOC_COLS * LOC_CELL / 2, -1.5 * LOC_CELL  # one and a half cells above the nose, four and a half below
+LOC_SIZE = 2 * (LOC_COLS * LOC_ROWS + 1)  # both hands, each with an "out of view" cell
+
+
+def location_histogram(frames: np.ndarray) -> np.ndarray:
+    """(T, 543, 2 or 3) Holistic frames -> (LOC_SIZE,) where each hand spent the sign, relative to the face."""
+    f = _fill_gaps(frames[..., :2].astype(np.float32))
+    f[..., 1] *= _aspect(f)
+    out = np.zeros(LOC_SIZE, np.float32)
+    left, right = _detected(f, LEFT_HAND), _detected(f, RIGHT_HAND)
+    if not (left | right).any():
+        return out
+    mirrored = bool(right.sum() > left.sum())
+    _, width = _body_reference(f)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        nose = np.nanmedian(f[:, 1], axis=0)
+        if not np.isfinite(nose).all():
+            nose = np.nanmedian(f[:, POSE0], axis=0)
+    if not np.isfinite(nose).all():
+        return out
+    n = LOC_COLS * LOC_ROWS + 1
+    for k, idx in enumerate((RIGHT_HAND, LEFT_HAND) if mirrored else (LEFT_HAND, RIGHT_HAND)):
+        seen = _detected(f, idx)
+        out[k * n + n - 1] = (~seen).sum()
+        if seen.any():
+            c = (f[seen][:, idx[[0, 5, 9, 13, 17]]].mean(axis=1) - nose) / width  # palm centre
+            if mirrored:
+                c[:, 0] = -c[:, 0]
+            col = np.clip(((c[:, 0] - LOC_X0) / LOC_CELL).astype(int), 0, LOC_COLS - 1)
+            row = np.clip(((c[:, 1] - LOC_Y0) / LOC_CELL).astype(int), 0, LOC_ROWS - 1)
+            np.add.at(out, k * n + row * LOC_COLS + col, 1.0)
+        out[k * n:(k + 1) * n] /= max(1.0, out[k * n:(k + 1) * n].sum())
+    return out
+
+
+def location_match(hist: np.ndarray, profiles: np.ndarray) -> np.ndarray:
+    """How well one sign's location histogram matches each class profile (C, LOC_SIZE): the Bhattacharyya overlap of
+    each hand, multiplied, in [0, 1]."""
+    n = LOC_SIZE // 2
+    root = np.sqrt(np.clip(profiles, 0, None) * hist[None])
+    return root[:, :n].sum(axis=1) * root[:, n:].sum(axis=1)
+
+
+def location_rescore(probs: np.ndarray, hist: np.ndarray, profiles: np.ndarray, weight: float) -> np.ndarray:
+    """Class probabilities reweighted by location_match ** weight and renormalized (weight 0: unchanged)."""
+    if weight <= 0 or not hist.any():
+        return probs
+    p = probs * (location_match(hist, profiles) + 0.05) ** weight
+    return p / max(float(p.sum()), 1e-9)
+
+
 # finger chains from the wrist (MediaPipe hand numbering): thumb, index, middle, ring, little
 _FINGERS = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12], [0, 13, 14, 15, 16], [0, 17, 18, 19, 20]]
 _PALM = [0, 5, 9, 13, 17]
@@ -533,6 +591,7 @@ class SignTransformerRecognizer(Recognizer):
         self._info = self._finetuned_info()
         self.signs = self._signs()
         self._labels = label_map(vocab, self.signs)
+        self._location = self._location_profiles()
         self.crops = settings.sign_crops
         # signs added by fine-tuning were chosen for conversation, so they count as core
         other = settings.sign_other_weight if self._info is None else settings.sign_other_weight_trained
@@ -551,6 +610,24 @@ class SignTransformerRecognizer(Recognizer):
             pass
         log.warning("%s has no valid %s; using the published model", FINETUNED_FILE, FINETUNED_INFO)
         return None
+
+    def _location_profiles(self) -> tuple[np.ndarray, float] | None:
+        """The trained signs' usual locations and how much they count, when training found that they help."""
+        loc = (self._info or {}).get("location") or {}
+        try:
+            prof, w = np.asarray(loc.get("profiles"), np.float32), float(loc.get("weight") or 0)
+        except (TypeError, ValueError):
+            return None
+        if w <= 0 or prof.shape != (len(self.signs), LOC_SIZE):
+            return None
+        return prof, w
+
+    @property
+    def test_accuracy(self) -> tuple[float, float] | None:
+        """(top-1, top-5) on signers the installed model never trained on, from its training report; None if unknown."""
+        r = (self._info or {}).get("report") or {}
+        t1, t5 = r.get("test_top1"), r.get("test_top5")
+        return (float(t1), float(t5)) if isinstance(t1, (int, float)) and isinstance(t5, (int, float)) else None
 
     @property
     def label_pairs(self) -> list[tuple[str, str]]:
@@ -653,6 +730,8 @@ class SignTransformerRecognizer(Recognizer):
         t0 = time.perf_counter()
         probs = self._probs(model, frames) * self._prior
         probs = probs / max(float(probs.sum()), 1e-9)
+        if self._location is not None:  # favour signs usually made where these hands were, relative to the face
+            probs = location_rescore(probs, location_histogram(frames), *self._location)
         ms = (time.perf_counter() - t0) * 1000
         # several dataset signs can map to one vocabulary label; keep the best of each
         best: dict[str, Candidate] = {}

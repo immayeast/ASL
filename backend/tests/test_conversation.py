@@ -8,7 +8,7 @@ from conftest import FakeRecognizer
 from fastapi.testclient import TestClient
 
 from app.agent.composer import UtteranceSign
-from app.agent.conversation import ConversationAgent, InvalidAction, UserInput
+from app.agent.conversation import ConversationAgent, InvalidAction, Turn, UserInput
 from app.agent.signing import SignLibrary, gloss_from_text, plan_signs
 from app.llm.providers import ProviderError, ToolCall
 from app.main import create_app
@@ -74,7 +74,7 @@ def test_llm_agent_opens_the_call_itself_and_falls_back_to_the_fixed_greeting(vo
     assert a.memory.turns[-1].text == "Hi there! How are you today?"
     down = ConversationAgent(vocab, ScriptedProvider(ProviderError("HTTP 500")))
     g = down.greeting()
-    assert g.text.startswith("Hi! I'm ASL Bridge") and g.agent == "rule" and "HTTP 500" in g.fallback_reason
+    assert g.text.startswith("Hi! I'm the ASL Conversation Agent") and g.agent == "rule" and "HTTP 500" in g.fallback_reason
 
 
 # ---------------------------------------------------------------- rule agent (no LLM)
@@ -171,9 +171,9 @@ def test_llm_agent_builds_up_topics_and_remembers_them_in_the_next_call(vocab, t
     a.turn(signs_input(HELLO, uid=3))
     ctx = a.memory.context()
     # going back to a topic picks it up (same entry, now current) and updates what was said about it
-    assert [t["topic"] for t in ctx["topics_so_far"]] == ["coffee", "Weekend plans"]
-    assert ctx["topics_so_far"][-1]["summary"] == "Boston on Saturday, probably by train." and ctx["open_threads"] == []
-    assert "topics_so_far" in p.prompts[-1] and "Kiki likes coffee." in p.prompts[-1]
+    assert [t["topic"] for t in ctx["earlier_topics"]] == ["coffee"] and ctx["current_topic"]["topic"] == "Weekend plans"
+    assert ctx["current_topic"]["summary"] == "Boston on Saturday, probably by train." and ctx["open_threads"] == []
+    assert "earlier_topics" in p.prompts[-1] and "Kiki likes coffee." in p.prompts[-1]
 
     # the next call starts knowing the signer, the topics and how the last call ended, and opens with them
     p2 = ScriptedProvider(("reply", {"text": "Welcome back, Kiki! How was Boston?", "understood": "", "topic": "Weekend plans",
@@ -430,3 +430,20 @@ def test_spelling_without_a_model_says_how_to_get_one(app):
         ws.receive_json()
         ws.send_text(json.dumps({"type": "spell", "on": True}))
         assert receive_until(ws, "error")[-1]["code"] == "spell_unavailable"
+
+
+def test_agent_follows_the_signer_and_states_the_models_real_accuracy(vocab):
+    a = ConversationAgent(vocab, accuracy=(0.85, 0.96))
+    assert "right 85% of the time on the first guess and 96% within its top five" in a._system()
+    assert "The signer leads" in a._system() and "two times in three" not in a._system()
+    assert "often only among its other candidates" in ConversationAgent(vocab)._system()
+    m = a.memory
+    m.note_topic("weekend plans", "Boston on Saturday.")
+    m.note_topic("coffee", "Likes coffee.")
+    ctx = m.context()
+    assert ctx["current_topic"]["topic"] == "coffee" and [t["topic"] for t in ctx["earlier_topics"]] == ["weekend plans"]
+    # how the previous call ended only matters while this one is getting started
+    m.earlier, m.earlier_when = [{"who": "signer", "text": "Bye"}], "2026-10-24"
+    assert "end_of_previous_call" in m.context()
+    m.turns += [Turn("user", "signs", "Hello")] * 6
+    assert "end_of_previous_call" not in m.context()

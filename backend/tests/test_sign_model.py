@@ -357,3 +357,26 @@ def test_holistic_frame_keeps_hand_depth_only():
     assert h.shape == (M.N_HOLISTIC, 3) and np.isclose(h[M.LEFT_HAND0 + 8, 2], -0.03)
     assert np.isnan(h[:M.LEFT_HAND0, 2]).all() and np.isnan(h[M.POSE0:M.POSE0 + 33, 2]).all()
     assert M.to_window(h[None])[0].shape == (64, 66, 2)
+
+
+def test_location_histogram_and_rescore_favour_the_sign_made_where_the_hand_was():
+    rng = np.random.default_rng(0)
+
+    def clip(where, right=False):
+        f = np.full((20, 543, 3), np.nan, np.float32)
+        f[:, 1, :2] = [0.5, 0.35]  # nose
+        f[:, M.POSE0 + 11, :2], f[:, M.POSE0 + 12, :2] = [0.65, 0.55], [0.35, 0.55]
+        hand = M.RIGHT_HAND if right else M.LEFT_HAND
+        f[:, hand, :2] = np.array(where) + rng.normal(0, 0.01, (20, 21, 2))
+        return f
+
+    chin, side = M.location_histogram(clip((0.5, 0.42))), M.location_histogram(clip((0.8, 0.75)))
+    assert chin.shape == (M.LOC_SIZE,) and not np.allclose(chin, side)
+    # the other hand dominant (mirrored), on the mirrored side, lands in the same cells
+    assert np.allclose(M.location_histogram(clip((0.2, 0.75), right=True)), side)
+    prof = np.stack([chin, side]) + 1e-3
+    match = M.location_match(chin, prof)
+    assert match[0] > 0.9 > 0.1 > match[1]
+    p = M.location_rescore(np.array([0.4, 0.6]), chin, prof, 1.0)
+    assert p[0] > p[1] and np.isclose(p.sum(), 1.0)
+    assert np.allclose(M.location_rescore(np.array([0.4, 0.6]), chin, prof, 0.0), [0.4, 0.6])

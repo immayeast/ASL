@@ -241,6 +241,8 @@ export interface UnderstoodWord {
 export interface AgentReply {
   type: 'agent_reply'
   utterance_id: number
+  /** the language model that wrote this reply (null for offline replies) */
+  agent_model?: string | null
   /** missed: nothing in the utterance was readable; a hint under the captions, not a turn of the conversation */
   kind: 'greeting' | 'reply' | 'clarify' | 'missed'
   text: string

@@ -115,7 +115,7 @@ export function LivePage() {
             </select>
           </label>
         </div>
-        <p className="text-xs text-muted">Frames are processed in memory on the ASL Bridge server and never stored. The microphone is never used.</p>
+        <p className="text-xs text-muted">Frames are processed in memory on the ASL Conversation Agent server and never stored. The microphone is never used.</p>
       </div>
       {!on && state.signs.length > 0 && (
         <section aria-labelledby="last-call" className="mx-auto max-w-2xl rounded-3xl border border-line bg-white p-6">
@@ -138,7 +138,7 @@ export function LivePage() {
               {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
             </div>
             <div className="text-right">
-              <p className="text-lg font-semibold drop-shadow">ASL Bridge</p>
+              <p className="text-lg font-semibold drop-shadow">ASL Conversation Agent</p>
               <p className="text-sm tabular-nums opacity-80" aria-label="Call length">{elapsed(state.startedAt, now)}</p>
             </div>
           </div>

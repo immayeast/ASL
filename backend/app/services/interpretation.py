@@ -285,7 +285,8 @@ class InterpretationService:
         rec = tr.recognizers.get(tr.method) if tr.method == "sign_transformer" else None
         vocab = extend_vocabulary(self.vocab, rec.label_pairs) if rec is not None else self.vocab
         agent = ConversationAgent(vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps,
-                                  memory_path=self.settings.conversation_memory_path if self.settings.conversation_memory else None)
+                                  memory_path=self.settings.conversation_memory_path if self.settings.conversation_memory else None,
+                                  accuracy=getattr(rec, "test_accuracy", None))
         return ConversationSession(tr, agent, self.sign_library, self.learning, self.fingerspell)
 
     def forget_conversations(self) -> None:

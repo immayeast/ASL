@@ -97,6 +97,32 @@ def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 BODY_VERSION = 3  # set from --input in main()
 
 
+def location_profiles(train, val, test, cls, p_val, p_test, y_val, y_test) -> dict:
+    """Each sign's average location (sign_model.location_histogram) over its training clips, and the weight that gives
+    the best val top-1 when the model's probabilities are reweighted by how well a clip's location matches (0: off)."""
+    n = len(cls)
+    prof = np.full((n, M.LOC_SIZE), 1e-3, np.float32)
+    for clip, sign, _ in train:
+        prof[cls[sign]] += M.location_histogram(expand(clip))
+    half = M.LOC_SIZE // 2
+    prof[:, :half] /= prof[:, :half].sum(axis=1, keepdims=True)
+    prof[:, half:] /= prof[:, half:].sum(axis=1, keepdims=True)
+
+    def top1(probs, hists, ys, w):
+        if w <= 0:
+            return topk(probs, ys, 1)
+        hits = [int(np.argmax(M.location_rescore(pr, h, prof, w))) == t for pr, h, t in zip(probs, hists, ys)]
+        return float(np.mean(hits)) if hits else float("nan")
+
+    h_val = [M.location_histogram(expand(c)) for c, _, _ in val]
+    scores = {w: top1(p_val, h_val, y_val, w) for w in (0.0, 0.25, 0.5, 1.0, 2.0)}
+    best = max(scores, key=lambda w: (scores[w], -w))
+    h_test = [M.location_histogram(expand(c)) for c, _, _ in test]
+    print("Sign locations, val top-1 by weight: " + ", ".join(f"{w:g}: {v:.1%}" for w, v in scores.items())
+          + (f"; using {best:g}" if best > 0 else "; not using them (no gain)"))
+    return {"weight": best, "profiles": np.round(prof, 5).tolist(), "test_top1": top1(p_test, h_test, y_test, best)}
+
+
 def windows(clips, body: bool, rng=None):
     """Student inputs (body or published layout) and, when ``body``, the teacher's published-layout inputs."""
     xs, ms, txs, tms = [], [], [], []
@@ -294,6 +320,11 @@ def main(argv=None) -> int:
         "test_first60_top1": topk(p60, y, 1),
         "test_known_clips": int(known.sum()), "test_new_clips": int((~known).sum()),
     }
+    location = None
+    if body and val:  # where each sign is usually made relative to the face; kept only if it helps on held-out signers
+        location = location_profiles(train, val, test, cls, predict(student, val), p, y_val, y)
+        if location:
+            report.update(test_top1_with_location=location["test_top1"], location_weight=location["weight"])
     pct = lambda v: "  n/a" if v != v else f"{100 * v:4.0f}%"  # noqa: E731
     print(f"""
 Test split: {report['test_signers']} signers the model never trained on.
@@ -303,7 +334,7 @@ Test split: {report['test_signers']} signers the model never trained on.
   Published model, same clips             {pct(report['published_known_signs_top1'])}   {pct(report['published_known_signs_top5'])}   {int(known.sum())}
   Ours, new signs                         {pct(report['test_new_signs_top1'])}   {pct(report['test_new_signs_top5'])}   {int((~known).sum())}
   Ours, from the first 60% of each sign   {pct(report['test_first60_top1'])}           {len(y)}
-(Ours chooses among {len(signs)} signs and the published model among 250, so compare with that in mind.)
+{f"  Ours, checked against sign locations   {pct(location['test_top1'])}           {len(y)}" + chr(10) if location else ""}(Ours chooses among {len(signs)} signs and the published model among 250, so compare with that in mind.)
 """)
 
     # ---------------------------------------------------------------- export to ONNX and install
@@ -327,6 +358,8 @@ Test split: {report['test_signers']} signers the model never trained on.
         raise SystemExit(f"ONNX export disagrees with PyTorch (max difference {np.abs(got - ref).max():.4f}); not installing")
     version = f"asl-{args.arch}-{len(signs)}-{time.strftime('%Y%m%d-%H%M')}"
     info = {"signs": signs, "version": version, "input": args.input if body else "published-v1", "report": report}
+    if location and location["weight"] > 0:
+        info["location"] = {"weight": location["weight"], "profiles": location["profiles"]}
     (args.out / M.FINETUNED_INFO).write_text(json.dumps(info, indent=1))
     print(f"Saved {onnx_path} ({onnx_path.stat().st_size / 1e6:.1f} MB) and {args.out / M.FINETUNED_INFO}")
     dest = BACKEND / "assets" / "sign_model"

@@ -15,7 +15,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, init)
   } catch {
-    throw new ApiError(0, 'network', 'Cannot reach the ASL Bridge server. Is the backend running?')
+    throw new ApiError(0, 'network', 'Cannot reach the ASL Conversation Agent server. Is the backend running?')
   }
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))

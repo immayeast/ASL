@@ -62,6 +62,10 @@ describe('conversation page', () => {
   it('talks with the agent: signed turn, spoken reply, ASL reply, fixing a word and typing', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<ConversationPage />)
+    // captions and signs come first: speaking aloud is off until turned on
+    const aloud = screen.getByRole('checkbox', { name: /speak replies aloud/ })
+    expect(aloud).not.toBeChecked()
+    await user.click(aloud)
     await user.click(screen.getByRole('button', { name: 'Start conversation' }))
     const ws = FakeSocket.last!
     expect(ws.url).toMatch(/\/api\/conversation$/)
@@ -82,7 +86,7 @@ describe('conversation page', () => {
     expect(within(call).getByLabelText('Reading the sign')).toHaveTextContent('Hello ✓')
 
     ws.push({ type: 'agent_thinking', utterance_id: 1, input: 'signs' })
-    expect(within(call).getByText(/ASL Bridge is thinking/)).toBeInTheDocument()
+    expect(within(call).getByText('The agent is thinking')).toBeInTheDocument()
     ws.push(reply({ text: 'Hi Sam! Want some water?', understood: 'Hello, water.', words: [{ segment_id: 1, label: 'HELLO', english: 'Hello', source: 'recognized' }],
       steps: [{ tool: 'remember', summary: 'name is Sam' }, { tool: 'reply', summary: 'Hi Sam' }] }))
     expect(within(call).getByText('Hi Sam! Want some water?')).toBeInTheDocument()
@@ -95,7 +99,7 @@ describe('conversation page', () => {
     ws.push(reply({ utterance_id: 2, text: 'Hello Sam', signs: [
       { kind: 'sign', label: 'HELLO', english: 'Hello', hint: 'Flat hand from the forehead.', has_reference: false },
       { kind: 'fingerspell', word: 'SAM', letters: ['S', 'A', 'M'] }] }))
-    const tile = within(call).getByRole('region', { name: 'ASL Bridge' })
+    const tile = within(call).getByRole('region', { name: 'ASL Conversation Agent' })
     const steps = within(tile).getByRole('list', { name: 'Reply in ASL' })
     expect(within(steps).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['HELLO', 'fs-SAM'])
     expect(within(tile).getByText('Flat hand from the forehead.')).toBeInTheDocument()

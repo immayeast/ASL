@@ -204,7 +204,7 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
       }
     }
     ws.onerror = () => {
-      if (socketRef.current === ws) dispatch({ type: 'failed', message: 'Lost the connection to the ASL Bridge server.' })
+      if (socketRef.current === ws) dispatch({ type: 'failed', message: 'Lost the connection to the ASL Conversation Agent server.' })
     }
     ws.onclose = (ev) => {
       if (socketRef.current !== ws) return // closed after the user stopped
