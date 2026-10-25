@@ -373,7 +373,7 @@ export function ConversationPage() {
           )}
 
           <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
-            {state.signing && state.partial && <LiveGuesses candidates={state.partial.candidates} />}
+            {state.signing && state.partial && <LiveGuesses candidates={state.partial.candidates} confident={state.partial.confident} />}
             <FloatingWords signs={state.signs} now={now} />
             {hint && (
               <p role="status" className="rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">{hint}</p>

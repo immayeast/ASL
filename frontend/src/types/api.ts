@@ -213,10 +213,10 @@ export type LiveMessage =
   // points: each hand's 21 [x, y, depth]; pose: upper body [x, y] (MediaPipe pose 0-24); face: outline, brows, eyes, lips
   | { type: 'tracking'; t: number; hands: number; state: 'idle' | 'signing'; activity: number; points?: number[][][]; pose?: number[][]; face?: number[][] }
   | { type: 'sign_started'; segment_id: number; start_ms: number }
-  | { type: 'partial'; segment_id: number; candidates: LiveCandidate[] }
+  | { type: 'partial'; segment_id: number; candidates: LiveCandidate[]; confident?: boolean }
   | { type: 'sign_discarded'; segment_id: number; reason: string }
   | LiveSign
-  | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean }
+  | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean; end_reason?: string | null }
   | LiveSentence
   | { type: 'error'; code: string; message: string; fatal?: boolean }
 

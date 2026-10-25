@@ -87,6 +87,52 @@ def test_flush_closes_open_sign_and_ends_utterance():
     assert kinds == ["closed", "utterance_end"]
 
 
+def _ends(cfg, confident=False):
+    """When the sign closed and when the sentence ended, for one sign followed by the hands leaving the picture."""
+    st = stream(["SORRY"], seed=1)
+    seg = StreamSegmenter(cfg)
+    closed = ended = reason = None
+    end = st.truth[0][2] + 400.0  # the hands hold still briefly, then drop out of the picture
+    frames = [(t, fl) for t, fl in st.frames if t <= end]
+    frames += [(frames[-1][0] + 33.3 * k, FrameLandmarks(0, 0.0, [])) for k in range(1, 80)]
+    for t, fl in frames:
+        for ev in seg.push(StreamFrame(t, fl)):
+            if ev.kind == "opened" and confident:
+                seg.mark_confident(ev.segment_id)
+            closed = t if ev.kind == "closed" and closed is None else closed
+            if ev.kind == "utterance_end":
+                ended, reason = t, ev.reason
+        if ended is not None:
+            break
+    return closed, ended, reason
+
+
+def test_lowered_hands_end_the_sentence_sooner():
+    _, slow, why_slow = _ends(SegmenterConfig())
+    _, fast, why_fast = _ends(SegmenterConfig(rest_ms=300.0))
+    assert why_slow == "pause" and why_fast == "hands_down" and fast < slow - 500
+
+
+def test_confident_sign_closes_on_a_shorter_pause_and_ends_the_sentence_sooner():
+    cfg = dict(hold_ms=350.0, utterance_gap_ms=800.0, confident_hold_ms=150.0, confident_utterance_gap_ms=500.0)
+    closed, ended, _ = _ends(SegmenterConfig(**cfg))
+    closed_c, ended_c, _ = _ends(SegmenterConfig(**cfg), confident=True)
+    assert closed_c <= closed and ended_c < ended
+
+
+def test_resting_hand_low_in_the_picture_counts_as_lowered():
+    rng = np.random.default_rng(0)
+    signer = S.make_signer("R", rng)
+    seg = StreamSegmenter(SegmenterConfig(rest_ms=300.0))
+    low = S._rest_hand(signer, rng, 0.0)
+    low.landmarks[:, 1] += 0.95 - low.landmarks[0, 1]
+    high = S._rest_hand(signer, rng, 0.0)
+    high.landmarks[:, 1] += 0.5 - high.landmarks[0, 1]
+    assert seg._resting(StreamFrame(0.0, FrameLandmarks(0, 0.0, [low]), activity=0.0))
+    assert not seg._resting(StreamFrame(0.0, FrameLandmarks(0, 0.0, [high]), activity=0.0))
+    assert seg._resting(StreamFrame(0.0, FrameLandmarks(0, 0.0, [])))
+
+
 def test_segment_context_uses_uniform_time_axis():
     frames = [StreamFrame(t, FrameLandmarks(0, t, [HandObservation(np.zeros((21, 3), np.float32), "Right", 0.9)]))
               for t in (1000.0, 1100.0, 1133.0, 1300.0)]
@@ -140,6 +186,21 @@ def test_live_translator_captions_each_sign_then_composes(translator):
     sentence = tr.compose(*utterances[0])
     assert sentence["type"] == "sentence" and sentence["text"] == "Hello hello." and sentence["composer"] == "rule"
     assert all(not c[0] for c in fake.calls[:1])  # first pass is not mirrored
+
+
+def test_confident_early_guess_is_flagged_and_shortens_the_sign(settings, vocab):
+    from app.services.live import TRANSFORMER_SEGMENTER
+
+    fake = FakeRecognizer({(False, "uniform"): [("HELLO", 0.95), ("GOOD", 0.02)]})
+    tr = LiveTranslator(settings, vocab, {"landmark_classifier": fake}, segmenter_config=TRANSFORMER_SEGMENTER)
+    msgs, _ = run(tr, stream(["HELLO"], seed=2))
+    partials = [m for m in msgs if m["type"] == "partial"]
+    assert len(partials) >= 2 and not partials[0].get("confident") and partials[1].get("confident")
+    # a guess that is not sure enough never counts
+    unsure = FakeRecognizer({(False, "uniform"): [("HELLO", 0.6), ("GOOD", 0.3)]})
+    tr = LiveTranslator(settings, vocab, {"landmark_classifier": unsure}, segmenter_config=TRANSFORMER_SEGMENTER)
+    msgs, _ = run(tr, stream(["HELLO"], seed=2))
+    assert not any(m.get("confident") for m in msgs if m["type"] == "partial")
 
 
 def test_live_translator_retries_mirrored_and_marks_uncertain(translator):

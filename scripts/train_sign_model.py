@@ -61,9 +61,16 @@ def load_split(root: Path, split: str) -> list[tuple[np.ndarray, str, str]]:
     return out
 
 
+PREFIX_P = 0.25  # set from --prefix in main()
+
+
 def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Random speed, trimming, frame drops, rotation/scale/stretch/shift, hand jitter, and sometimes no face. Hand
-    depth (z, when the clip has it) is scaled with x/y and jittered like them."""
+    depth (z, when the clip has it) is scaled with x/y and jittered like them. A share (PREFIX_P) of clips is cut to
+    its first 45-75%, so the model also learns a sign from its beginning: the app reads a sign while it is still
+    being signed and shows the word early when that guess is confident."""
+    if len(clip) > 8 and rng.random() < PREFIX_P:
+        clip = clip[:max(6, round(len(clip) * rng.uniform(0.45, 0.75)))]
     t = len(clip)
     idx = np.arange(0, t, rng.uniform(0.75, 1.33))
     cut = max(1, int(0.15 * len(idx)) + 1)
@@ -133,6 +140,8 @@ def main(argv=None) -> int:
     ap.add_argument("--personal", default=str(BACKEND / "data" / "personal"),
                     help="folder of clips saved from your corrections in the app ('none' to leave them out)")
     ap.add_argument("--personal-weight", type=float, default=3.0, help="how much more often a personal clip is drawn")
+    ap.add_argument("--prefix", type=float, default=0.25,
+                    help="share of training clips cut to their beginning, for early recognition (0 = off)")
     ap.add_argument("--epochs", type=int, default=0, help="default: 80 for body, 40 for published; fewer for sets over 10,000 clips")
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=0.0, help="default: 1e-3 for body, 2e-4 for published")
@@ -145,8 +154,9 @@ def main(argv=None) -> int:
                     help="install only if test top-1 beats the installed model's (the replaced model is kept in previous/)")
     args = ap.parse_args(argv)
     body = args.arch == "body"
-    global BODY_VERSION
+    global BODY_VERSION, PREFIX_P
     BODY_VERSION = M.BODY_VERSIONS[args.input]
+    PREFIX_P = args.prefix
     epochs = args.epochs or (80 if body else 40)
     lr = args.lr or (1e-3 if body else 2e-4)
 
@@ -270,6 +280,8 @@ def main(argv=None) -> int:
     y = np.array([cls[s] for _, s, _ in test], int)
     p = predict(student, test)
     known = np.array([s in M.SIGNS for _, s, _ in test], bool)
+    early = [(c[:max(6, round(len(c) * 0.6))], s, who) for c, s, who in test]  # the first 60% of each sign
+    p60 = predict(student, early)
     pt = predict(teacher, [r for r in test if r[1] in M.SIGNS], as_teacher=True) if known.any() else np.zeros((0, 250))
     yt = np.array([M.SIGNS.index(s) for _, s, _ in test if s in M.SIGNS], int)
     report = {
@@ -279,6 +291,7 @@ def main(argv=None) -> int:
         "test_known_signs_top1": topk(p[known], y[known], 1), "test_known_signs_top5": topk(p[known], y[known], 5),
         "test_new_signs_top1": topk(p[~known], y[~known], 1), "test_new_signs_top5": topk(p[~known], y[~known], 5),
         "published_known_signs_top1": topk(pt, yt, 1), "published_known_signs_top5": topk(pt, yt, 5),
+        "test_first60_top1": topk(p60, y, 1),
         "test_known_clips": int(known.sum()), "test_new_clips": int((~known).sum()),
     }
     pct = lambda v: "  n/a" if v != v else f"{100 * v:4.0f}%"  # noqa: E731
@@ -289,6 +302,7 @@ Test split: {report['test_signers']} signers the model never trained on.
   Ours, signs the published model knows   {pct(report['test_known_signs_top1'])}   {pct(report['test_known_signs_top5'])}   {int(known.sum())}
   Published model, same clips             {pct(report['published_known_signs_top1'])}   {pct(report['published_known_signs_top5'])}   {int(known.sum())}
   Ours, new signs                         {pct(report['test_new_signs_top1'])}   {pct(report['test_new_signs_top5'])}   {int((~known).sum())}
+  Ours, from the first 60% of each sign   {pct(report['test_first60_top1'])}           {len(y)}
 (Ours chooses among {len(signs)} signs and the published model among 250, so compare with that in mind.)
 """)
 

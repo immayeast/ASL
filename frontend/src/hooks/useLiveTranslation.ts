@@ -22,7 +22,7 @@ export interface LiveState {
   pose: number[][] | null // MediaPipe's upper body, when found
   face: number[][] | null // face outline, brows, eyes and lips, when found
   model: { version: string | null; input: string | null; signs: number } | null
-  partial: { segment_id: number; candidates: LiveCandidate[] } | null
+  partial: { segment_id: number; candidates: LiveCandidate[]; confident: boolean } | null
   signs: Stamped<LiveSign>[]
   sentences: Stamped<LiveSentence>[]
   startedAt: number | null
@@ -64,7 +64,7 @@ export function liveReducer(s: LiveState, a: Action): LiveState {
     case 'sign_started':
       return { ...s, signing: true, partial: null }
     case 'partial':
-      return { ...s, partial: { segment_id: m.segment_id, candidates: m.candidates } }
+      return { ...s, partial: { segment_id: m.segment_id, candidates: m.candidates, confident: !!m.confident } }
     case 'sign_discarded':
       return { ...s, partial: null }
     case 'sign':

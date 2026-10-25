@@ -140,6 +140,13 @@ Clips extracted before `body-v3` have no hand depth; `extract_sign_clips.py` red
 asl-signs, about as long as the first time for ASL Citizen), and training on them anyway works but learns those clips
 from x/y only. `--input body-v2` or `body-v1` trains the older layouts.
 
+**Early recognition.** A quarter of the training clips (`--prefix`) are cut to their first 45-75%, so the model also
+learns each sign from its beginning; the report adds its top-1 from the first 60% of each test clip. In a call the
+app reads the sign in progress every 250 ms, and when two guesses in a row agree at 85% or more the word shows at once
+(with a ✓) and the sign closes on a 150 ms pause instead of 350 ms; the finished sign is still read in full and that
+reading is the one the agent gets. A sentence ends 0.5 s after a confident sign (0.8 s otherwise), and as soon as the
+hands are lowered: out of the picture, or resting still at its bottom edge.
+
 ### Fingerspelling
 
 Names and words the sign model gets wrong can be fingerspelled. `scripts/train_fingerspelling.py` trains a reader on

@@ -244,7 +244,13 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
 SPLIT_MIN_MS = 900.0
 SPLIT_GAIN = 1.3
 SPLIT_MIN_SCORE = 0.3
-TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=800.0)
+# Faster endings (see SegmenterConfig): mid-sign guesses every 250 ms; a sign read confidently from its first frames
+# (EARLY_ACCEPT on two guesses in a row) closes on a 150 ms pause instead of 350 ms, and the sentence then ends after
+# 500 ms instead of 800 ms; lowered hands end the sentence 300 ms after they drop.
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=800.0,
+                                        partial_every_ms=250.0, confident_hold_ms=150.0, confident_utterance_gap_ms=500.0,
+                                        rest_ms=300.0)
+EARLY_ACCEPT = 0.85  # an early guess this sure (and accepted by judge()), twice in a row, marks the sign confident
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 
@@ -287,6 +293,7 @@ class LiveTranslator:
         self._utterance_brows: list[tuple[float, float]] = []
         # while the signer fingerspells, frames are collected here (Holistic layout) instead of read as signs
         self.spelling: list[np.ndarray] | None = None
+        self._early: tuple[int, str] | None = None  # (segment, label) of the last confident mid-sign guess
 
     # ------------------------------------------------------------------ status
     def _pick_method(self) -> str | None:
@@ -305,7 +312,7 @@ class LiveTranslator:
         elif self.method == "gesture_pretrained":
             notes.append("No sign model: only the I LOVE YOU handshape can be recognized. Run scripts/download_sign_model.py or train the classifier on the Teach page.")
         labels = (st.get("heads", {}).get("sequence", {}) or {}).get("labels") if self.method == "landmark_classifier" else st.get("supported_signs")
-        notes.append("Pause briefly between signs. Captions cover isolated signs from the supported vocabulary only.")
+        notes.append("Pause briefly between signs, and lower your hands when you are done to send the sentence. Captions cover isolated signs from the supported vocabulary only.")
         body = getattr(rec, "body_version", 0) if self.method == "sign_transformer" else 0
         return {"type": "ready", "session_id": self.session_id, "method": self.method, "model_version": st.get("model_version"),
                 "model_input": f"body-v{body}" if body else None, "signs": labels or [], "composer": self.composer.name,
@@ -378,22 +385,41 @@ class LiveTranslator:
             if self.method in ("sign_transformer", "landmark_classifier"):  # cheap enough to run mid-sign; the gesture model is not
                 res = self._recognize(ev.frames, mirrored=False)
                 if res is not None and res.candidate_signs:
-                    out.messages.append({"type": "partial", "segment_id": ev.segment_id, "candidates": self._cands(res, 3)})
+                    msg = {"type": "partial", "segment_id": ev.segment_id, "candidates": self._cands(res, 3)}
+                    if self._early_confident(ev.segment_id, res):
+                        msg["confident"] = True
+                    out.messages.append(msg)
         elif ev.kind == "discarded":
             out.messages.append({"type": "sign_discarded", "segment_id": ev.segment_id, "reason": "too short to be a sign"})
         elif ev.kind == "closed":
             for part in self._split(ev):
                 out.messages.append(self._finish_sign(part))
         elif ev.kind == "utterance_end":
+            self._early = None
             signs = [s for s in self._utterance if s.status in ("accepted", "uncertain")]
             if signs:
                 out.compose.append((self._utterance_id, signs))
             face = self.brows.marker(self._utterance_brows)
             out.messages.append({"type": "utterance_end", "utterance_id": self._utterance_id, "signs": len(self._utterance),
-                                 "composing": bool(signs), "face": face})
+                                 "composing": bool(signs), "face": face, "end_reason": ev.reason})
             self._utterance = []
             self._utterance_brows = []
             self._utterance_id += 1
+
+    def _early_confident(self, segment_id: int, res: RecognitionResult) -> bool:
+        """Whether a mid-sign guess is sure enough to show as the word and let the sign close on a short pause. It must
+        pass judge() and EARLY_ACCEPT, and agree with the previous guess on this sign. The finished sign is still read
+        in full, and that reading is the one that counts."""
+        top = res.candidate_signs[0]
+        sure = top.score >= EARLY_ACCEPT and judge(res)[0] == "accepted"
+        if not sure:
+            self._early = None
+            return False
+        if self._early == (segment_id, top.label):
+            self.segmenter.mark_confident(segment_id)
+            return True
+        self._early = (segment_id, top.label)
+        return False
 
     def _recognize(self, frames: list[StreamFrame], mirrored: bool) -> RecognitionResult | None:
         rec = self.recognizers.get(self.method) if self.method else None

@@ -78,6 +78,8 @@ describe('conversation page', () => {
     expect(status).toHaveTextContent('OpenRouter · anthropic/claude-opus-5.5')
     ws.push({ type: 'partial', segment_id: 1, candidates: [{ label: 'HELLO', english: 'Hello', score: 0.7 }, { label: 'WATER', english: 'Water', score: 0.2 }] })
     expect(within(within(call).getByRole('list', { name: 'Reading the sign' })).getAllByRole('listitem')).toHaveLength(2)
+    ws.push({ type: 'partial', segment_id: 1, confident: true, candidates: [{ label: 'HELLO', english: 'Hello', score: 0.93 }] })
+    expect(within(call).getByLabelText('Reading the sign')).toHaveTextContent('Hello ✓')
 
     ws.push({ type: 'agent_thinking', utterance_id: 1, input: 'signs' })
     expect(within(call).getByText(/ASL Bridge is thinking/)).toBeInTheDocument()

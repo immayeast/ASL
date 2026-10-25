@@ -117,9 +117,16 @@ export function TrackingStatus({ hands, pose, face, model, agent, agentModel }: 
 }
 
 /** The recognizer's live top guesses while a sign is still being made. */
-export function LiveGuesses({ candidates }: { candidates: { english: string; score: number }[] }) {
+/** Guesses while a sign is still being signed. A confident early guess shows as the word itself. */
+export function LiveGuesses({ candidates, confident = false }: { candidates: { english: string; score: number }[]; confident?: boolean }) {
   const top = candidates.slice(0, 3)
   if (!top.length) return null
+  if (confident)
+    return (
+      <p aria-label="Reading the sign" className="rounded-2xl bg-teal-400/90 px-5 py-2 text-2xl font-semibold text-black shadow-lg">
+        {top[0].english} ✓
+      </p>
+    )
   return (
     <ol aria-label="Reading the sign" className="flex items-end gap-2 rounded-2xl bg-black/40 px-3 py-2 backdrop-blur-md">
       {top.map((c, i) => (
