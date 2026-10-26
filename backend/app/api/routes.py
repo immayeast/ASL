@@ -276,13 +276,20 @@ async def conversation(ws: WebSocket):
         """Answers utterances one at a time, in order, so each turn sees the memory of the ones before it."""
         while True:
             inp = await turns.get()
+            if inp is None:
+                turns.task_done()
+                return
             try:
-                if inp is None:
-                    return
                 if inp == GREET:
                     reply = await run_in_threadpool(conv.greeting)
                 else:
                     reply = await run_in_threadpool(conv.respond, inp)
+            except Exception as e:  # a bug must not leave the page waiting on "thinking" forever: say so instead
+                log.exception("the agent failed to answer utterance %s", getattr(inp, "utterance_id", None))
+                reply = {"type": "agent_reply", "utterance_id": getattr(inp, "utterance_id", 0), "kind": "missed",
+                         "text": "Something went wrong while answering that. Please sign it again.", "gloss": [], "signs": [],
+                         "agent": "error", "words": [], "steps": [], "fallback_reason": f"{type(e).__name__}: {e}"[:200]}
+            try:
                 await send(reply)
             except Exception:  # the socket may have closed while the agent was answering
                 log.debug("could not deliver agent reply %s", getattr(inp, "utterance_id", None), exc_info=True)

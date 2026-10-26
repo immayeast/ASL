@@ -447,3 +447,19 @@ def test_agent_follows_the_signer_and_states_the_models_real_accuracy(vocab):
     assert "end_of_previous_call" in m.context()
     m.turns += [Turn("user", "signs", "Hello")] * 6
     assert "end_of_previous_call" not in m.context()
+
+
+def test_conversation_socket_reports_an_agent_failure_instead_of_going_silent(app, monkeypatch):
+    from app.services.conversation import ConversationSession
+
+    def broken(self, inp):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ConversationSession, "respond", broken)
+    with TestClient(app) as c, c.websocket_connect("/api/conversation") as ws:
+        receive_until(ws, "agent_reply")  # the greeting
+        ws.send_text(json.dumps({"type": "text", "text": "hello"}))
+        reply = receive_until(ws, "agent_reply")[-1]
+        assert reply["kind"] == "missed" and reply["agent"] == "error" and "boom" in reply["fallback_reason"]
+        ws.send_text(json.dumps({"type": "text", "text": "still there?"}))
+        assert receive_until(ws, "agent_reply")[-1]["agent"] == "error"  # the socket keeps working

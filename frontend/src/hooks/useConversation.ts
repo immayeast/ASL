@@ -94,7 +94,10 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
     }
     case 'agent_reply': {
       const thinking = Math.max(0, s.thinking - 1) // the greeting too: the agent writes its own opening
-      if (m.kind === 'missed') return { ...s, thinking, hint: { text: m.text, at: a.at } }
+      if (m.kind === 'missed') {
+        const text = m.agent === 'error' && m.fallback_reason ? `${m.text} (${m.fallback_reason})` : m.text
+        return { ...s, thinking, hint: { text, at: a.at } }
+      }
       let turns = [...s.turns]
       if (m.kind !== 'greeting' && m.confidence !== 'typed') {
         // what the agent understood from your signs is your side of the chat; a correction updates that turn
