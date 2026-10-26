@@ -9,6 +9,10 @@ it never needs the whole set unpacked; finished files are not redone. Step 2 tra
 timing needed: it learns to turn a stretch of frames into a string) at the app's frame rate, with signers kept
 out for validation. The score is the character error rate (CER) on those signers.
 
+The best weights so far are saved to <out>/best.pt after every round. If a run is cut short (the Mac restarted, the
+disk filled up), --from-checkpoint <out>/best.pt exports and installs them without training again, and --init
+<out>/best.pt trains on from them.
+
 The model is installed as backend/assets/fingerspell/fingerspell.onnx (+ .json); the app uses it after a
 restart. With --install-if-better it replaces an installed model only when its CER is lower (the old one goes
 to previous/). Needs: pip install -r scripts/requirements-sign-training.txt
@@ -287,6 +291,9 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--prepare-only", action="store_true")
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--init", type=Path, help="start from these weights (a best.pt from an earlier run) instead of from scratch")
+    ap.add_argument("--from-checkpoint", type=Path,
+                    help="no training: export and install the weights in this best.pt (e.g. after a run was interrupted)")
     ap.add_argument("--install-if-better", action="store_true",
                     help="install only if its CER is lower than the installed model's (the replaced one goes to previous/)")
     args = ap.parse_args(argv)
@@ -313,6 +320,10 @@ def main(argv=None) -> int:
           f"{len(chars)} characters, device {device}", flush=True)
 
     model = build_model(len(chars) + 1, args.dim, args.layers).to(device)
+    start = args.from_checkpoint or args.init
+    if start:  # an earlier run's best weights: training is saved as it goes, so an interrupted run is not lost
+        model.load_state_dict(torch.load(start, map_location=device))
+        print(f"Weights from {start}", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.05)
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
     steps_per_epoch = math.ceil(len(train) / args.batch)
@@ -320,7 +331,12 @@ def main(argv=None) -> int:
     budget = args.hours * 3600 or float("inf")
     t0, step, best, best_state = time.time(), 0, float("inf"), None
     args.out.mkdir(parents=True, exist_ok=True)
-    for epoch in range(1, args.epochs + 1):
+    epoch = 0
+    if args.from_checkpoint:
+        best, _ = evaluate(model, val, chars, device)
+        best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        print(f"validation CER {best:.3f}", flush=True)
+    for epoch in range(1, 0 if args.from_checkpoint else args.epochs + 1):
         seen, loss_sum = 0, 0.0
         for x, mask, labels in batches(train, args.batch, rng):
             progress = max(step / total_steps, (time.time() - t0) / budget)
