@@ -327,25 +327,42 @@ export function ConversationPage() {
   const spellFix = () => {
     if (fixing && c.startSpelling(fixing)) setFixing(null)
   }
-  const toggleSpell = () => (spelling ? c.stopSpelling() : c.startSpelling())
+  const toggleSpell = () => {
+    if (spelling) return c.stopSpelling()
+    setPractice(null) // spelling a name ends practice, so the name goes to the agent
+    c.startSpelling()
+  }
   // practice: words to spell in turn; `base` is how many were saved when practice started, `skip` words skipped
   const [practice, setPractice] = useState<{ words: string[]; base: number; skip: number } | null>(null)
   const practiceWord = practice?.words.length
     ? practice.words[(conv.practiceSaved - practice.base + practice.skip) % practice.words.length]
     : null
-  const openPractice = () => {
-    if (practice) return closePractice()
-    api.spelledWords().then(
-      (r) => setPractice({ words: r.words, base: conv.practiceSaved, skip: 0 }),
-      () => setPractice({ words: [], base: conv.practiceSaved, skip: 0 }),
-    )
+  // practice is its own kind of call, started from the start screen: a normal call never spells for practice
+  const practiceNext = useRef(false)
+  const startCall = (forPractice: boolean) => {
+    practiceNext.current = forPractice
+    setPractice(null)
+    c.start()
   }
   const closePractice = () => {
     setPractice(null)
     if (spelling?.practice) c.stopSpelling(true)
   }
+  const endCall = useCallback(() => {
+    setPractice(null)
+    stop()
+  }, [stop])
   const live = state.status === 'live'
   const startSpelling = c.startSpelling
+  const practiceSaved = conv.practiceSaved
+  useEffect(() => {
+    if (!live || !practiceNext.current) return
+    practiceNext.current = false
+    api.spelledWords().then(
+      (r) => setPractice({ words: r.words, base: practiceSaved, skip: 0 }),
+      () => setPractice({ words: [], base: practiceSaved, skip: 0 }),
+    )
+  }, [live, practiceSaved])
   useEffect(() => {
     // the next practice spelling starts by itself a moment after the last one, so you can keep going hands-free
     if (!practiceWord || spelling || !live) return
@@ -359,7 +376,7 @@ export function ConversationPage() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || typing) return
       if (spelling) stopSpelling(true)
-      else stop()
+      else endCall()
     }
     window.addEventListener('keydown', onKey)
     document.body.style.overflow = 'hidden'
@@ -367,7 +384,7 @@ export function ConversationPage() {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = ''
     }
-  }, [on, stop, typing, spelling, stopSpelling])
+  }, [on, endCall, typing, spelling, stopSpelling])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -413,9 +430,12 @@ export function ConversationPage() {
             </label>
           </div>
           <SpelledWordsField />
-          <Button variant="primary" onClick={c.start} className="!rounded-full !px-7 !py-3 !text-base">
+          <Button variant="primary" onClick={() => startCall(false)} className="!rounded-full !px-7 !py-3 !text-base">
             Start conversation
           </Button>
+          <button type="button" onClick={() => startCall(true)} className="text-sm text-muted underline hover:text-ink">
+            Practise fingerspelling, so it reads your hand better
+          </button>
           <p className="text-xs text-muted">
             The agent keeps what you talked about from call to call, and only brings it up when you ask it to remember ("do you remember me?"). It is kept on this computer and sent to the language model with each turn.{' '}
             {forgot === 'done' ? (
@@ -584,12 +604,9 @@ export function ConversationPage() {
             >
               <span className="text-sm font-bold">ABC</span>
             </RoundButton>
-            <RoundButton label={practice ? 'Stop spelling practice' : 'Practise spelling'} onClick={openPractice} disabled={!conv.canSpell || !live} pressed={!!practice}>
-              <span className="text-xs font-bold">Aa+</span>
-            </RoundButton>
             <RoundButton label="Done signing" onClick={c.endSentence} disabled={state.status !== 'live'}>↵</RoundButton>
             <RoundButton label="Conversation" onClick={() => setShowChat((v) => !v)} pressed={showChat}>☰</RoundButton>
-            <RoundButton label="End call" onClick={stop} tone="end">
+            <RoundButton label="End call" onClick={endCall} tone="end">
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-7 w-7 rotate-[135deg] fill-current">
                 <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" />
               </svg>

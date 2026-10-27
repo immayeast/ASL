@@ -188,9 +188,23 @@ describe('conversation page', () => {
     ws.push({ type: 'spelling', on: false, text: 'sam', confidence: 0.8, target: null })
     expect(within(call).queryByLabelText('Letters so far: SA')).toBeNull()
 
-    // practise spelling words you chose: each one starts by itself, is saved with its word and is not a message
+
+    await user.click(within(call).getByRole('button', { name: 'Conversation' }))
+    const chat = within(call).getByRole('list', { name: 'Conversation' })
+    expect(within(chat).getByText('sam')).toBeInTheDocument()
+    expect(within(chat).getByText('fingerspelled')).toBeInTheDocument()
+    expect(within(chat).getByText(/eyebrows down: wh-question/)).toBeInTheDocument()
+  })
+
+  it('practises fingerspelling as its own call: words come up in turn, are saved, and never go to the agent', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ words: ['kikki', 'sam'] }), { status: 200 })))
-    await user.click(within(call).getByRole('button', { name: 'Practise spelling' }))
+    render(<ConversationPage />)
+    await user.click(screen.getByRole('button', { name: /Practise fingerspelling/ }))
+    const ws = FakeSocket.last!
+    ws.push({ type: 'ready', session_id: 's', method: 'sign_transformer', model_version: 'v', model_input: 'body-v2', signs: ['HELLO'], composer: 'rule', notes: [],
+      agent: 'rule', mode: 'conversation', reply_mode: 'words', spell: true })
+    const call = screen.getByRole('dialog', { name: 'Conversation call' })
     expect(await within(call).findByText('KIKKI')).toBeInTheDocument()
     await act(() => vi.advanceTimersByTimeAsync(1600))
     expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: true, practice: 'kikki' })
@@ -199,14 +213,16 @@ describe('conversation page', () => {
     ws.push({ type: 'spelling', on: false, text: 'kiki', target: null, practice: 'kikki', practice_saved: 1 })
     expect(within(call).getByText('SAM')).toBeInTheDocument()
     expect(within(call).getByText(/1 of 20 saved/)).toBeInTheDocument()
-    await user.click(within(call).getByRole('button', { name: 'Stop practice' }))
+    // spelling a name ends practice: it goes to the agent as usual
+    await user.click(within(call).getByRole('button', { name: 'Fingerspell' }))
+    expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: true })
+    ws.push({ type: 'spelling', on: false, text: 'sam', target: null })
+    await act(() => vi.advanceTimersByTimeAsync(3000))
     expect(within(call).queryByText('SAM')).toBeNull()
-
+    expect(ws.sentOfType('spell').filter((m) => m.practice)).toHaveLength(1)
     await user.click(within(call).getByRole('button', { name: 'Conversation' }))
     const chat = within(call).getByRole('list', { name: 'Conversation' })
-    expect(within(chat).queryByText('kiki')).toBeNull()
     expect(within(chat).getByText('sam')).toBeInTheDocument()
-    expect(within(chat).getByText('fingerspelled')).toBeInTheDocument()
-    expect(within(chat).getByText(/eyebrows down: wh-question/)).toBeInTheDocument()
+    expect(within(chat).queryByText('kiki')).toBeNull()
   })
 })
