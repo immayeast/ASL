@@ -212,6 +212,45 @@ function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | nu
   )
 }
 
+const PRACTICE_GOAL = 20 // practice spellings worth a fine-tune (scripts/train_fingerspelling.py --personal)
+
+/** Practice: the agent waits while you spell words you chose, one after another; each spelling is saved with its
+ * word so the reader can be fine-tuned on your hand overnight. */
+function PracticePanel({ words, word, saved, last, onWords, onSkip, onClose }: {
+  words: string[]; word: string | null; saved: number; last: { text: string; practice?: string | null; practice_saved?: number | null } | null
+  onWords: (w: string[]) => void; onSkip: () => void; onClose: () => void
+}) {
+  const [draft, setDraft] = useState(words.join(', '))
+  if (!word)
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); onWords(draft.split(/[,\n]/).map((w) => w.trim()).filter((w) => w.length >= 2)) }}
+        className="flex w-[min(92vw,30rem)] flex-wrap items-center justify-center gap-2 rounded-3xl bg-black/70 px-5 py-4 backdrop-blur-md">
+        <label htmlFor="practice-words" className="w-full text-center text-sm opacity-80">Words to practise spelling (your name, places, words it misreads)</label>
+        <input id="practice-words" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="kikki, boston, coffee"
+          className="min-w-0 flex-1 rounded-full bg-white/90 px-4 py-2 text-ink" />
+        <button type="submit" className="rounded-full bg-teal-400 px-4 py-2 font-semibold text-black hover:bg-teal-300">Start</button>
+        <button type="button" onClick={onClose} className="rounded-full bg-white/20 px-4 py-2 hover:bg-white/30">Close</button>
+      </form>
+    )
+  return (
+    <div role="status" className="flex w-[min(92vw,30rem)] flex-col items-center gap-2 rounded-3xl bg-black/70 px-5 py-4 text-center backdrop-blur-md">
+      <span className="text-sm opacity-80">Practice: spell</span>
+      <span className="font-mono text-5xl font-semibold tracking-[0.15em] sm:text-6xl">{word.toUpperCase()}</span>
+      <span className="text-sm opacity-80">
+        {saved} of {PRACTICE_GOAL} saved
+        {last && last.practice && <> · last one read as “{last.text || '…'}”{last.practice_saved ? '' : ' (too short, not saved)'}</>}
+      </span>
+      {saved >= PRACTICE_GOAL && (
+        <span className="text-sm text-teal-300">Enough to fit the reader to your hand: run train_fingerspelling.py --personal tonight.</span>
+      )}
+      <div className="flex gap-2">
+        <button type="button" onClick={onSkip} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Next word</button>
+        <button type="button" onClick={onClose} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Stop practice</button>
+      </div>
+    </div>
+  )
+}
+
 /** Names and words the signer spells often. A fingerspelled reading close to one of them becomes that word, which
  * catches a dropped double letter ("kiki" for "kikki") or a rushed letter. */
 function SpelledWordsField() {
@@ -289,6 +328,30 @@ export function ConversationPage() {
     if (fixing && c.startSpelling(fixing)) setFixing(null)
   }
   const toggleSpell = () => (spelling ? c.stopSpelling() : c.startSpelling())
+  // practice: words to spell in turn; `base` is how many were saved when practice started, `skip` words skipped
+  const [practice, setPractice] = useState<{ words: string[]; base: number; skip: number } | null>(null)
+  const practiceWord = practice?.words.length
+    ? practice.words[(conv.practiceSaved - practice.base + practice.skip) % practice.words.length]
+    : null
+  const openPractice = () => {
+    if (practice) return closePractice()
+    api.spelledWords().then(
+      (r) => setPractice({ words: r.words, base: conv.practiceSaved, skip: 0 }),
+      () => setPractice({ words: [], base: conv.practiceSaved, skip: 0 }),
+    )
+  }
+  const closePractice = () => {
+    setPractice(null)
+    if (spelling?.practice) c.stopSpelling(true)
+  }
+  const live = state.status === 'live'
+  const startSpelling = c.startSpelling
+  useEffect(() => {
+    // the next practice spelling starts by itself a moment after the last one, so you can keep going hands-free
+    if (!practiceWord || spelling || !live) return
+    const id = window.setTimeout(() => startSpelling(null, practiceWord), 1500)
+    return () => window.clearTimeout(id)
+  }, [practiceWord, spelling, live, startSpelling, conv.practiced?.at])
   const lastAgentRecent = !!lastAgent && recent(agentTurns[agentTurns.length - 1])
 
   useEffect(() => {
@@ -433,9 +496,16 @@ export function ConversationPage() {
               <Readings readings={lastYou.readings} onPick={(i) => c.pickReading(lastYou.utteranceId as number, i)} />
             )}
             {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onSpell={conv.canSpell ? spellFix : undefined} onClose={() => setFixing(null)} />}
+            {practice && !spelling && (
+              <PracticePanel words={practice.words} word={practiceWord} saved={conv.practiceSaved - practice.base} last={conv.practiced}
+                onWords={(w) => w.length && setPractice({ words: w, base: conv.practiceSaved, skip: 0 })}
+                onSkip={() => setPractice((p) => p && { ...p, skip: p.skip + 1 })} onClose={closePractice} />
+            )}
             {spelling && (
               <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-3xl bg-black/65 px-5 py-3 backdrop-blur-md">
-                <span className="w-full text-center text-sm opacity-75">{spelling.target ? 'Spell the word' : 'Spelling'}, lower your hand when done</span>
+                <span className="w-full text-center text-sm opacity-75">
+                  {spelling.practice ? `Practice: spell ${spelling.practice.toUpperCase()}` : spelling.target ? 'Spell the word' : 'Spelling'}, lower your hand when done
+                </span>
                 <span aria-label={`Letters so far: ${spelling.text.toUpperCase()}`} className="min-w-[3ch] font-mono text-5xl font-semibold tracking-[0.2em] sm:text-7xl">
                   {spelling.text ? (
                     <>
@@ -513,6 +583,9 @@ export function ConversationPage() {
               pressed={!!spelling}
             >
               <span className="text-sm font-bold">ABC</span>
+            </RoundButton>
+            <RoundButton label={practice ? 'Stop spelling practice' : 'Practise spelling'} onClick={openPractice} disabled={!conv.canSpell || !live} pressed={!!practice}>
+              <span className="text-xs font-bold">Aa+</span>
             </RoundButton>
             <RoundButton label="Done signing" onClick={c.endSentence} disabled={state.status !== 'live'}>↵</RoundButton>
             <RoundButton label="Conversation" onClick={() => setShowChat((v) => !v)} pressed={showChat}>☰</RoundButton>

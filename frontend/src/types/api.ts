@@ -278,6 +278,8 @@ export interface SpellingMessage {
   text: string
   confidence?: number
   target: { utterance_id: number; segment_id: number } | null
+  practice?: string | null // practice: the word being spelled (saved to fit the reader to this signer, not sent on)
+  practice_saved?: number | null // when off: how many practice spellings of that word are saved now
 }
 
 /** Acknowledges a correction: what the word was read as, what the signer said it was, and whether its landmarks

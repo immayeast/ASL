@@ -188,9 +188,23 @@ describe('conversation page', () => {
     ws.push({ type: 'spelling', on: false, text: 'sam', confidence: 0.8, target: null })
     expect(within(call).queryByLabelText('Letters so far: SA')).toBeNull()
 
+    // practise spelling words you chose: each one starts by itself, is saved with its word and is not a message
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ words: ['kikki', 'sam'] }), { status: 200 })))
+    await user.click(within(call).getByRole('button', { name: 'Practise spelling' }))
+    expect(await within(call).findByText('KIKKI')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(1600))
+    expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: true, practice: 'kikki' })
+    ws.push({ type: 'spelling', on: true, text: 'ki', target: null, practice: 'kikki' })
+    expect(within(call).getByText(/^Practice: spell KIKKI/)).toBeInTheDocument()
+    ws.push({ type: 'spelling', on: false, text: 'kiki', target: null, practice: 'kikki', practice_saved: 1 })
+    expect(within(call).getByText('SAM')).toBeInTheDocument()
+    expect(within(call).getByText(/1 of 20 saved/)).toBeInTheDocument()
+    await user.click(within(call).getByRole('button', { name: 'Stop practice' }))
+    expect(within(call).queryByText('SAM')).toBeNull()
 
     await user.click(within(call).getByRole('button', { name: 'Conversation' }))
     const chat = within(call).getByRole('list', { name: 'Conversation' })
+    expect(within(chat).queryByText('kiki')).toBeNull()
     expect(within(chat).getByText('sam')).toBeInTheDocument()
     expect(within(chat).getByText('fingerspelled')).toBeInTheDocument()
     expect(within(chat).getByText(/eyebrows down: wh-question/)).toBeInTheDocument()

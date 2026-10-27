@@ -409,7 +409,7 @@ def test_conversation_socket_reads_fingerspelling_for_a_name_or_a_word(app):
             assert ws.receive_json()["spell"] is True
             receive_until(ws, "agent_reply")  # the agent's opening
             ws.send_text(json.dumps({"type": "spell", "on": True}))
-            assert receive_until(ws, "spelling")[-1] == {"type": "spelling", "on": True, "text": "", "target": None}
+            assert receive_until(ws, "spelling")[-1] == {"type": "spelling", "on": True, "text": "", "target": None, "practice": None}
             for t, fl in stream(["HELLO"], seed=2).frames[:40]:
                 ws.send_text(json.dumps(as_msg(t, fl)))
             ws.send_text(json.dumps({"type": "spell", "on": False}))
@@ -507,3 +507,30 @@ def test_names_the_signer_spells_are_kept_for_the_reader(app):
         assert c.put("/api/spelling/words", json={"words": ["Kikki", "kikki", "Boston"]}).json() == {"words": ["kikki", "boston"]}
         assert c.get("/api/spelling/words").json() == {"words": ["kikki", "boston"]}
         assert c.put("/api/spelling/words", json={"words": "kikki"}).status_code == 422
+
+
+def test_practice_spellings_are_saved_with_their_word_and_not_sent_to_the_agent(app):
+    from app.vision.types import FrameLandmarks
+
+    with TestClient(app) as c:
+        app.state.service.fingerspell = FakeSpeller()
+        with c.websocket_connect("/api/conversation") as ws:
+            receive_until(ws, "agent_reply")
+            ws.send_text(json.dumps({"type": "spell", "on": True, "practice": "Kikki!"}))
+            assert receive_until(ws, "spelling")[-1]["practice"] == "kikki"
+            frames = stream(["HELLO"], seed=2).frames[:40]
+            for t, fl in frames:
+                ws.send_text(json.dumps(as_msg(t, fl)))
+            end = frames[-1][0]
+            for k in range(1, 12):  # hands lowered ends it, as in a call
+                ws.send_text(json.dumps(as_msg(end + 83.0 * k, FrameLandmarks(0, end + 83.0 * k, []))))
+            got = []
+            while not any(m["type"] == "spelling" and not m["on"] for m in got):
+                got += receive_until(ws, "spelling")
+            done = next(m for m in got if m["type"] == "spelling" and not m["on"])
+            assert done["practice"] == "kikki" and done["practice_saved"] == 1 and done["text"] == "sam"
+            ws.send_text(json.dumps({"type": "spell", "on": True, "practice": "x"}))
+            assert receive_until(ws, "error")[-1]["code"] == "bad_message"
+            assert not any(m["type"] == "agent_thinking" for m in got)
+        saved = list((app.state.service.settings.data_dir / "spelling_practice").glob("kikki__*.npy"))
+        assert len(saved) == 1

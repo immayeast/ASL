@@ -13,6 +13,14 @@ The best weights so far are saved to <out>/best.pt after every round. If a run i
 disk filled up), --from-checkpoint <out>/best.pt exports and installs them without training again, and --init
 <out>/best.pt trains on from them.
 
+To fit the reader to your own hand, spell words with the Practice button on the call page (20 or more spellings;
+they are saved in backend/data/spelling_practice), then fine-tune from the run's weights, mixed with Kaggle recordings
+so it keeps the rest of the alphabet:
+
+  python scripts/train_fingerspelling.py --personal --init runs/fingerspell-20261026/best.pt --data ~/Downloads/asl-fingerspelling.zip
+
+Every 4th practice spelling is held out, and the result is installed only if it reads those better.
+
 The model is installed as backend/assets/fingerspell/fingerspell.onnx (+ .json); the app uses it after a
 restart. With --install-if-better it replaces an installed model only when its CER is lower (the old one goes
 to previous/). Needs: pip install -r scripts/requirements-sign-training.txt
@@ -306,7 +314,7 @@ def evaluate(model, data, chars, device) -> tuple[float, list[tuple[str, str]]]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", type=Path, required=True, help="asl-fingerspelling.zip or its unzipped folder")
+    ap.add_argument("--data", type=Path, help="asl-fingerspelling.zip or its unzipped folder")
     ap.add_argument("--cache", type=Path, default=ROOT / "data" / "fingerspell")
     ap.add_argument("--out", type=Path, default=ROOT / "runs" / f"fingerspell-{time.strftime('%Y%m%d')}")
     ap.add_argument("--epochs", type=int, default=40)
@@ -328,10 +336,18 @@ def main(argv=None) -> int:
                     help="only measure the training videos' camera shape from --cache and add it to the installed model")
     ap.add_argument("--install-if-better", action="store_true",
                     help="install only if its CER is lower than the installed model's (the replaced one goes to previous/)")
+    ap.add_argument("--personal", type=Path, nargs="?", const=BACKEND / "data" / "spelling_practice",
+                    help="fine-tune the installed reader on your own practice spellings (the call page's Practice "
+                         "button saves them in backend/data/spelling_practice); needs --init, the run's best.pt")
+    ap.add_argument("--mine-only", action="store_true", help="with --personal: no Kaggle recordings mixed in (not advised)")
     args = ap.parse_args(argv)
 
     if args.measure_aspect:
         return measure_aspect(args.cache)
+    if args.personal:
+        return personal(args)
+    if args.data is None:
+        ap.error("--data is required (or --personal, --measure-aspect)")
     src = Source(args.data)
     rows = prepare(src, args.cache, args.max_files)
     if args.prepare_only:
@@ -407,11 +423,143 @@ def main(argv=None) -> int:
     if best_state is None:
         raise SystemExit("No training happened.")
 
-    # ---------------------------------------------------------------- export to ONNX and install
-    model.load_state_dict(best_state)
+    info = {"input": F.INPUT, "chars": chars, "train_aspect": train_aspect(args.cache),
+            "version": f"fingerspell-{time.strftime('%Y%m%d-%H%M')}",
+            "report": {"val_cer": round(best, 4), "train_recordings": len(train), "val_recordings": len(val),
+                       "val_signers": len(val_ids), "epochs": epoch, "minutes": round((time.time() - t0) / 60)}}
+    dest = BACKEND / "assets" / "fingerspell"
+    old = None
+    try:
+        old = json.loads((dest / F.INFO_FILE).read_text())["report"]["val_cer"]
+    except (OSError, ValueError, KeyError):
+        pass
+    install = not args.no_install
+    if args.install_if_better and old is not None and not best < old:
+        print(f"Not installing: CER {best:.3f} is not lower than the installed model's {old:.3f}. The new one is in {args.out}.")
+        install = False
+    export(model, best_state, val[0][0], info, args.out, install)
+    return 0
+
+
+def load_personal(folder: Path, chars: list[str], aspect: float | None) -> list[tuple[np.ndarray, np.ndarray, str]]:
+    """Practice spellings (<word>__<time>.npy, holistic landmarks as the app records them) as training recordings:
+    made into what the reader sees in the app (hands by arm, camera shape matched), labelled with their word."""
+    index = {c: i + 1 for i, c in enumerate(chars)}
+    out = []
+    for f in sorted(Path(folder).glob("*__*.npy")):
+        word = f.name.split("__")[0]
+        label = np.array([index[c] for c in word if c in index], np.int64)
+        hol = np.load(f).astype(np.float32)
+        raw = F.match_aspect(F.raw_from_holistic(F.reslot_by_arm(hol)), aspect)
+        if len(label) and (F._hand_seen(raw[:, :21]) | F._hand_seen(raw[:, 21:42])).sum() >= len(label):
+            out.append((raw, label, word))
+    return out
+
+
+def personal(args) -> int:
+    """Fine-tune the installed reader on the signer's own practice spellings, mixed with Kaggle recordings (with
+    --data) so it keeps the rest of the alphabet. Installs only if it reads held-out practice spellings better."""
+    import torch
+
+    dest = BACKEND / "assets" / "fingerspell"
+    try:
+        installed = json.loads((dest / F.INFO_FILE).read_text())
+    except (OSError, ValueError):
+        raise SystemExit(f"No installed reader in {dest}: train one first.") from None
+    if not args.init:
+        raise SystemExit("--personal needs --init <the run's best.pt> (for example runs/fingerspell-20261026/best.pt): "
+                         "the installed .onnx cannot be trained further.")
+    if not args.data and not args.mine_only:
+        raise SystemExit("--personal needs --data (the Kaggle asl-fingerspelling zip or folder): its recordings are mixed in so "
+                         "the reader keeps every other letter and word. Without them it would learn to read everything as "
+                         "your practice words; --mine-only does that anyway.")
+    chars, aspect = installed["chars"], installed.get("train_aspect")
+    mine = load_personal(args.personal, chars, aspect)
+    words = sorted({w for _, _, w in mine})
+    if len(mine) < 8:
+        raise SystemExit(f"Only {len(mine)} practice spellings in {args.personal}: spell at least 8 (better 20+) with "
+                         "the Practice button on the call page first.")
+    # every 4th spelling of each word is held out to measure the gain
+    held, train_mine = [], []
+    for w in words:
+        same = [d for d in mine if d[2] == w]
+        out = set(range(3, len(same), 4)) or ({len(same) - 1} if len(same) >= 2 else set())
+        held += [d for i, d in enumerate(same) if i in out]
+        train_mine += [d for i, d in enumerate(same) if i not in out]
+    if not held:
+        raise SystemExit("Spell each word at least twice, so some spellings can be held out to check the gain.")
+    rng = np.random.default_rng(args.seed)
+    torch.manual_seed(args.seed)
+    device = args.device if args.device != "auto" else (
+        "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    replay, kaggle_val = [], []
+    if args.data:  # the rest of the alphabet, from other signers, so the reader does not forget it
+        src = Source(args.data)
+        rows = prepare(src, args.cache, args.max_files)
+        data = load(args.cache, rows, chars)
+        pick = rng.permutation(len(data))
+        replay = [data[i] for i in pick[: 6 * 8 * len(train_mine)]]
+        kaggle_val = [data[i] for i in pick[-300:]]
+    print(f"{len(mine)} practice spellings of {len(words)} words ({', '.join(words)}): {len(train_mine)} to train on, "
+          f"{len(held)} held out; {len(replay)} Kaggle recordings mixed in; device {device}", flush=True)
+    model = build_model(len(chars) + 1, args.dim, args.layers).to(device)
+    model.load_state_dict(torch.load(args.init, map_location=device))
+    before, samples = evaluate(model, held, chars, device)
+    kaggle_before = evaluate(model, kaggle_val, chars, device)[0] if kaggle_val else None
+    print(f"before: your held-out spellings CER {before:.3f}" + (f", other signers {kaggle_before:.3f}" if kaggle_val else ""))
+    for want, got in samples[:4]:
+        print(f"    {want!r} -> {got!r}")
+    lr = args.lr if args.lr != 1.5e-3 else 3e-4  # gentler than training from scratch
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.05)
+    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
+    epochs = args.epochs if args.epochs != 40 else 12
+    best, best_state, t0 = before, None, time.time()
+    for epoch in range(1, epochs + 1):
+        seen, loss_sum = 0, 0.0
+        for x, mask, labels in batches(train_mine * 8 + replay, args.batch, rng):
+            logits = model(torch.from_numpy(x).to(device), torch.from_numpy(mask).to(device))
+            logp = logits.float().log_softmax(-1).transpose(0, 1)
+            if device == "mps":
+                logp = logp.cpu()
+            loss = ctc(logp, torch.from_numpy(np.concatenate(labels)), torch.from_numpy(mask.sum(1)),
+                       torch.tensor([len(lab) for lab in labels]))
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            seen += 1
+            loss_sum += loss.item()
+        cer, samples = evaluate(model, held, chars, device)
+        other = evaluate(model, kaggle_val, chars, device)[0] if kaggle_val else None
+        print(f"epoch {epoch}: loss {loss_sum / max(1, seen):.3f}, your held-out spellings CER {cer:.3f}"
+              + (f", other signers {other:.3f}" if other is not None else "") + f" ({(time.time() - t0) / 60:.0f} min)", flush=True)
+        for want, got in samples[:2]:
+            print(f"    {want!r} -> {got!r}")
+        # better for you, without getting much worse for everything else
+        if cer < best and (other is None or other <= kaggle_before + 0.03):
+            best, best_state = cer, {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            args.out.mkdir(parents=True, exist_ok=True)
+            torch.save(best_state, args.out / "personal.pt")
+    if best_state is None:
+        print(f"Not installing: no epoch read your held-out spellings better than {before:.3f}. Practise more words, "
+              "or add --data so it keeps the rest of the alphabet.")
+        return 0
+    info = {**installed, "version": f"{installed.get('version', 'fingerspell')}+personal-{time.strftime('%Y%m%d-%H%M')}",
+            "personal": {"words": words, "spellings": len(mine), "held_out": len(held), "cer_before": round(before, 4),
+                         "cer_after": round(best, 4), "epochs": epochs, "with_other_signers": bool(replay)}}
+    print(f"Your held-out spellings: CER {before:.3f} -> {best:.3f}")
+    export(model, best_state, held[0][0], info, args.out, not args.no_install)
+    return 0
+
+
+def export(model, state, clip: np.ndarray, info: dict, out: Path, install: bool) -> None:
+    """Save the weights as ONNX (checked against PyTorch) with its .json in `out`, and install them in the app."""
+    import torch
+
+    model.load_state_dict(state)
     model.eval().cpu()
-    onnx_path = args.out / F.MODEL_FILE
-    x, mask, _ = next(batches(val[:1], 1, None))
+    onnx_path = out / F.MODEL_FILE
+    x = F.features(clip.astype(np.float32))[None]
     warnings.filterwarnings("ignore", category=DeprecationWarning)
     warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
     torch.onnx.export(model, (torch.from_numpy(x),), str(onnx_path), input_names=["x"], output_names=["logits"],
@@ -419,39 +567,25 @@ def main(argv=None) -> int:
     import onnxruntime as ort
 
     sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    for clip, _, _ in val[:4]:
-        f = F.features(clip.astype(np.float32))[None]
-        with torch.no_grad():
-            ref = model(torch.from_numpy(f)).numpy()
-        got = sess.run(None, {"x": f})[0]
-        if np.abs(got - ref).max() > 1e-2:
-            raise SystemExit(f"ONNX export disagrees with PyTorch (max difference {np.abs(got - ref).max():.4f}); not installing")
-    info = {"input": F.INPUT, "chars": chars, "train_aspect": train_aspect(args.cache), "version": f"fingerspell-{time.strftime('%Y%m%d-%H%M')}",
-            "report": {"val_cer": round(best, 4), "train_recordings": len(train), "val_recordings": len(val),
-                       "val_signers": len(val_ids), "epochs": epoch, "minutes": round((time.time() - t0) / 60)}}
-    (args.out / F.INFO_FILE).write_text(json.dumps(info, indent=1))
-    print(f"Saved {onnx_path} (validation CER {best:.3f})")
+    with torch.no_grad():
+        ref = model(torch.from_numpy(x)).numpy()
+    got = sess.run(None, {"x": x})[0]
+    if np.abs(got - ref).max() > 1e-2:
+        raise SystemExit(f"ONNX export disagrees with PyTorch (max difference {np.abs(got - ref).max():.4f}); not installing")
+    (out / F.INFO_FILE).write_text(json.dumps(info, indent=1))
+    print(f"Saved {onnx_path}")
+    if not install:
+        return
     dest = BACKEND / "assets" / "fingerspell"
-    old = None
-    try:
-        old = json.loads((dest / F.INFO_FILE).read_text())["report"]["val_cer"]
-    except (OSError, ValueError, KeyError):
-        pass
-    if args.install_if_better and old is not None and not best < old:
-        print(f"Not installing: CER {best:.3f} is not lower than the installed model's {old:.3f}. The new one is in {args.out}.")
-        return 0
-    if not args.no_install:
-        dest.mkdir(parents=True, exist_ok=True)
-        if (dest / F.MODEL_FILE).exists():
-            (dest / "previous").mkdir(exist_ok=True)
-            for f in (F.MODEL_FILE, F.INFO_FILE):
-                if (dest / f).exists():
-                    shutil.copy2(dest / f, dest / "previous" / f)
-        shutil.copy2(onnx_path, dest / F.MODEL_FILE)
-        shutil.copy2(args.out / F.INFO_FILE, dest / F.INFO_FILE)
-        print(f"Installed in {dest}. Restart the backend to use it.")
-    return 0
-
+    dest.mkdir(parents=True, exist_ok=True)
+    if (dest / F.MODEL_FILE).exists():
+        (dest / "previous").mkdir(exist_ok=True)
+        for f in (F.MODEL_FILE, F.INFO_FILE):
+            if (dest / f).exists():
+                shutil.copy2(dest / f, dest / "previous" / f)
+    shutil.copy2(onnx_path, dest / F.MODEL_FILE)
+    shutil.copy2(out / F.INFO_FILE, dest / F.INFO_FILE)
+    print(f"Installed in {dest}. Restart the backend to use it.")
 
 if __name__ == "__main__":
     raise SystemExit(main())

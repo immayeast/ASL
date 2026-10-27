@@ -36,9 +36,11 @@ export interface ConversationState {
   learned: (LearnedMessage & { at: number }) | null
   canSpell: boolean // the fingerspelling reader is installed
   spelling: SpellingMessage | null // letters being read right now
+  practiced: (SpellingMessage & { at: number }) | null // the last practice spelling's result
+  practiceSaved: number // practice spellings saved in this call
 }
 
-const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, agentModel: null, hint: null, learned: null, canSpell: false, spelling: null }
+const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, agentModel: null, hint: null, learned: null, canSpell: false, spelling: null, practiced: null, practiceSaved: 0 }
 
 type Action =
   | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; agent_model?: string | null; reply_mode?: ReplyMode; learn?: boolean; spell?: boolean }; at: number }
@@ -90,6 +92,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
       return { ...s, learned: { ...m, at: a.at } }
     case 'spelling': {
       if (m.on) return { ...s, spelling: m }
+      if (m.practice) return { ...s, spelling: null, practiced: { ...m, at: a.at }, practiceSaved: s.practiceSaved + (m.practice_saved ? 1 : 0) }
       // a spelled name or word without a target is your next message; one with a target fixes that word (the
       // agent's re-answer updates the turn)
       const turns = m.text && !m.target ? [...s.turns, { id: nextId(), who: 'you' as const, at: a.at, text: m.text, how: 'spelled' as const }] : s.turns
@@ -188,8 +191,9 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
 
   /** Fingerspell a name (no target) or the word of one sign; stop() reads it, cancel drops it. */
   const startSpelling = useCallback(
-    (target?: { utteranceId: number; segmentId: number }) =>
-      send(target ? { type: 'spell', on: true, utterance_id: target.utteranceId, segment_id: target.segmentId } : { type: 'spell', on: true }),
+    (target?: { utteranceId: number; segmentId: number } | null, practice?: string) =>
+      send(target ? { type: 'spell', on: true, utterance_id: target.utteranceId, segment_id: target.segmentId }
+        : practice ? { type: 'spell', on: true, practice } : { type: 'spell', on: true }),
     [send],
   )
   const stopSpelling = useCallback((cancel = false) => send(cancel ? { type: 'spell', on: false, cancel: true } : { type: 'spell', on: false }), [send])
