@@ -115,7 +115,7 @@ export function LivePage() {
             </select>
           </label>
         </div>
-        <p className="text-xs text-muted">Frames are processed in memory on the ASL Bridge server and never stored. The microphone is never used.</p>
+        <p className="text-xs text-muted">Frames are processed in memory on the ASL Conversation Agent server and never stored. The microphone is never used.</p>
       </div>
       {!on && state.signs.length > 0 && (
         <section aria-labelledby="last-call" className="mx-auto max-w-2xl rounded-3xl border border-line bg-white p-6">
@@ -128,7 +128,7 @@ export function LivePage() {
       {on && (
         <div role="dialog" aria-modal="true" aria-label="Live translation call" className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
           <video ref={videoRef} muted playsInline aria-label="Live camera preview" className="absolute inset-0 h-full w-full object-cover" style={{ transform: 'scaleX(-1)' }} />
-          <HandOverlay points={state.points} signing={state.signing} video={video} />
+          <HandOverlay points={state.points} pose={state.pose} face={state.face} signing={state.signing} video={video} />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/70 to-transparent" />
 
@@ -138,7 +138,7 @@ export function LivePage() {
               {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
             </div>
             <div className="text-right">
-              <p className="text-lg font-semibold drop-shadow">ASL Bridge</p>
+              <p className="text-lg font-semibold drop-shadow">ASL Conversation Agent</p>
               <p className="text-sm tabular-nums opacity-80" aria-label="Call length">{elapsed(state.startedAt, now)}</p>
             </div>
           </div>

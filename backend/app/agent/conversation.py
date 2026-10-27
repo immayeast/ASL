@@ -31,8 +31,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..llm.providers import LLMProvider, NoToolCall, ProviderError
@@ -43,9 +46,13 @@ log = logging.getLogger(__name__)
 
 MAX_FACTS = 20
 MAX_TURNS_IN_CONTEXT = 12
+MAX_TOPICS = 30  # topics of this and earlier calls, each with a running summary
+MAX_OPEN_THREADS = 5  # things the agent means to come back to
+MAX_EARLIER_TURNS = 10  # turns of the previous call shown when a new call starts
 MAX_REPEAT_ASKS = 2  # missed utterances in a row; after that the hint suggests typing instead
 MAX_ALTERNATIVES = 3  # tap-to-fix options shown under each word
 MAX_UTTERANCES_KEPT = 30  # recent utterances the signer can still correct
+MAX_GLOSS = 24  # signs (and fingerspelled words) in one signed reply
 INLINE_VOCAB_LIMIT = 600  # vocabularies up to this size are listed in the prompt (a few thousand tokens); larger ones rely on lookup_signs
 
 
@@ -111,6 +118,16 @@ class ConversationMemory:
         self.utterances: dict[int, list[UtteranceSign]] = {}  # recent utterances, so a word can be fixed later
         self.corrections: list[str] = []  # "WATER -> COFFEE": what this signer's signs tend to be misread as
         self.readings: dict[int, list[dict]] = {}  # utterance id -> other readings offered: [{understood, labels}]
+        # what lets the conversation build up in this call
+        self.topics: list[dict] = []  # [{topic, summary, when}], oldest first; the last one is the current topic
+        self.open_threads: list[str] = []  # things to come back to ("ask how the job interview went")
+        # what earlier calls left (see save/load): shown to the agent only once the signer asks it to remember
+        self.past_facts: list[str] = []
+        self.past_topics: list[dict] = []
+        self.past_threads: list[str] = []
+        self.earlier: list[dict] = []  # the end of the previous call: [{who, text}]
+        self.earlier_when: str | None = None
+        self.recall = False  # the signer asked about earlier calls ("do you remember me?")
 
     def keep_utterance(self, utterance_id: int, signs: list[UtteranceSign]) -> None:
         self.utterances[utterance_id] = list(signs)
@@ -130,14 +147,88 @@ class ConversationMemory:
         del self.facts[:-MAX_FACTS]
         return True
 
+    def note_topic(self, topic: str, summary: str) -> bool:
+        """Record what this exchange is about. Returning to an earlier topic moves it to the end (current) and
+        updates its summary. Returns whether the topic changed."""
+        topic = " ".join(str(topic).split())[:60]
+        summary = " ".join(str(summary).split())[:300]
+        if not topic:
+            return False
+        changed = not self.topics or self.topics[-1]["topic"].lower() != topic.lower()
+        old = next((t for t in self.topics if t["topic"].lower() == topic.lower()), None)
+        if old is not None:
+            self.topics.remove(old)
+        self.topics.append({"topic": topic, "summary": summary or (old or {}).get("summary", ""), "when": time.strftime("%Y-%m-%d")})
+        del self.topics[:-MAX_TOPICS]
+        return changed
+
+    def set_open_threads(self, threads: Any) -> None:
+        if isinstance(threads, list):
+            self.open_threads = [" ".join(str(t).split())[:120] for t in threads if str(t).strip()][:MAX_OPEN_THREADS]
+
     def context(self) -> dict:
-        return {
+        ctx = {
             "facts_about_signer": self.facts,
+            # the current topic up front and the rest as background, so the agent follows where the signer is now
+            "current_topic": ({"topic": self.topics[-1]["topic"], "summary": self.topics[-1]["summary"]} if self.topics else None),
+            "earlier_topics": [{"topic": t["topic"], "summary": t["summary"], "when": t["when"]} for t in self.topics[-13:-1]],
+            "open_threads": self.open_threads,
             "recent_turns": [{"who": "signer" if t.role == "user" else "you", "kind": t.kind, "text": t.text}
                              for t in self.turns[-MAX_TURNS_IN_CONTEXT:]],
             "missed_in_a_row": self.repeat_streak,
             "signer_corrected_before": self.corrections[-10:],
         }
+        if self.recall and (self.past_facts or self.past_topics or self.past_threads or self.earlier):
+            ctx["from_earlier_calls"] = {
+                "facts_about_signer": self.past_facts,
+                "topics": [{"topic": t["topic"], "summary": t["summary"], "when": t["when"]} for t in self.past_topics[-12:]],
+                "open_threads": self.past_threads,
+                "end_of_previous_call": {"when": self.earlier_when, "turns": self.earlier},
+            }
+        return ctx
+
+    # ------------------------------------------------------------------ across calls
+    def save(self, path: Path) -> None:
+        """What the next call should know: facts, topics, open threads, corrections and how this call ended."""
+        turns = [{"who": "signer" if t.role == "user" else "you", "text": t.text}
+                 for t in self.turns if t.kind not in ("unclear", "greeting")][-MAX_EARLIER_TURNS:]
+        facts = [f for f in self.past_facts if f.lower() not in (x.lower() for x in self.facts)] + self.facts
+        names = {t["topic"].lower() for t in self.topics}
+        topics = [t for t in self.past_topics if t["topic"].lower() not in names] + self.topics
+        data = {"facts": facts[-MAX_FACTS:], "topics": topics[-MAX_TOPICS:], "open_threads": self.open_threads or self.past_threads,
+                "corrections": self.corrections[-20:], "last_call": {"when": time.strftime("%Y-%m-%d %H:%M"), "turns": turns}
+                if turns else {"when": self.earlier_when, "turns": self.earlier}}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        os.replace(tmp, path)
+
+    def load(self, path: Path) -> None:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        self.past_facts = [str(f) for f in data.get("facts") or []][-MAX_FACTS:]
+        self.past_topics = [t for t in data.get("topics") or [] if isinstance(t, dict) and t.get("topic")][-MAX_TOPICS:]
+        self.past_threads = [" ".join(str(t).split())[:120] for t in data.get("open_threads") or [] if str(t).strip()][:MAX_OPEN_THREADS]
+        self.corrections = [str(c) for c in data.get("corrections") or []][-20:]
+        last = data.get("last_call") or {}
+        self.earlier = [t for t in last.get("turns") or [] if isinstance(t, dict)][-MAX_EARLIER_TURNS:]
+        self.earlier_when = last.get("when")
+
+
+_RECALL = re.compile(r"\b(remember|recall|forg[eo]t|last (time|call)|(talked|met|spoke) before|know me|who am i|"
+                     r"what('?s| is) my name)\b", re.I)
+
+
+def asks_to_recall(inp: UserInput) -> bool:
+    """Whether the signer is asking the agent about earlier calls: "do you remember me?", "what's my name?"."""
+    labels = {s.label for s in inp.signs if s.label}
+    said = " ".join([inp.text or ""] + [s.english or s.label or "" for s in inp.signs])
+    return bool(labels & {"REMEMBER", "FORGET"} or {"NAME", "WHAT"} <= labels and labels & {"MY", "ME", "I"}
+                or _RECALL.search(said))
 
 
 def assess(inp: UserInput) -> str:
@@ -175,7 +266,7 @@ def _word(s: UtteranceSign, label: str | None, english: str | None, source: str)
 
 
 # ---------------------------------------------------------------- rule responder
-GREETING = ("Hi! I'm ASL Bridge. Sign to me and pause when you're done. I'll answer in words or in signs.",
+GREETING = ("Hi! I'm the ASL Conversation Agent. Sign to me and lower your hands when you're done. I'll answer in words or in signs.",
             ["HELLO"])
 
 # (any of these labels, replies to rotate through). First match wins; order matters. A reply used in the last few
@@ -183,7 +274,7 @@ GREETING = ("Hi! I'm ASL Bridge. Sign to me and pause when you're done. I'll ans
 PHRASES: list[tuple[set[str], list[tuple[str, list[str]]]]] = [
     ({"I_LOVE_YOU"}, [("I love you too!", ["I_LOVE_YOU"])]),
     ({"BYE"}, [("Bye! Talk to you later.", ["BYE", "TALK", "LATER"]), ("See you soon!", ["SEE", "LATER"])]),
-    ({"NAME"}, [("My name is ASL Bridge. What's your name?", ["MY", "NAME", "FS:BRIDGE", "FS:YOUR", "NAME", "FS:WHAT"]),
+    ({"NAME"}, [("I'm the ASL Conversation Agent. What's your name?", ["FS:ASL", "FS:AGENT", "FS:YOUR", "NAME", "FS:WHAT"]),
                 ("Nice to meet you. You can fingerspell your name with the Spell button.", ["HAPPY", "MEET", "YOU"])]),
     ({"THANK_YOU"}, [("You're welcome! Happy to help.", ["HAPPY", "HELP"]), ("Anytime.", ["FINE"])]),
     ({"SORRY"}, [("That's okay, no problem.", ["FINE"]), ("No worries at all.", ["FINE"])]),
@@ -255,19 +346,41 @@ class RuleResponder:
 
 
 # ---------------------------------------------------------------- LLM agent
-SYSTEM_PROMPT = """You are ASL Bridge, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
+OPENING_PROMPT = """The video call has just started and the signer has not signed anything yet. Open the conversation: greet
+them warmly in one or two short sentences and ask one easy question they can answer with everyday signs. If "Conversation so far"
+shows earlier turns of this call, carry on from them. Do not use a name or anything else you were not told in this call: ask how
+they are, their name, or what they would like to talk about. Offer 2-3 short
+suggestions they could tap. Answer by calling the reply tool with an empty "understood" and no choices."""
+
+SYSTEM_PROMPT = """You are the ASL Conversation Agent, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
 A sign recognizer turns each utterance into ASL glosses (one per sign, in signing order). It recognizes isolated signs from a fixed
-vocabulary (a few hundred everyday signs) and is right about two times in three on the first guess and five times in six
-within its top five, so what you receive is a rough, telegraphic version of what was signed. ASL grammar differs from English
+vocabulary (a few hundred everyday signs) and {accuracy}, so what you receive is a rough, telegraphic version of what was signed. ASL grammar differs from English
 (topic first, no articles, little tense marking), so rebuild the English meaning rather than reading the glosses word by word.
 Sometimes the signer types instead.
 
 Each turn, work out what the signer most likely meant, using the conversation so far, then answer them.
 
 Answer with one reply call: what you understood, your choice for every sign, your reply in English, your reply as an ASL gloss,
-other readings of the utterance if the signs are uncertain, a few things the signer might say next, and in "remember" any new
-durable fact about the signer (their name, a preference, what they need). The signer is waiting on a live call, so reply right
-away.{lookup_note}
+other readings of the utterance if the signs are uncertain, a few things the signer might say next, in "remember" any new
+durable fact the signer told you in this call (their name as they spelled it, a preference, what they need), the "topic" of this exchange with a running
+"topic_summary", and your "open_threads". The signer is waiting on a live call, so reply right away.{lookup_note}
+
+Rules for following the conversation (it should feel like talking to a person who listens and remembers):
+- The signer leads. When they bring up something new, go with it completely: answer it, ask about it, and let it become the
+  conversation. Do not steer back to an earlier topic, link the new one to an old one, or mention an open thread while the signer
+  is talking about something else. Only the latest few turns decide what you talk about.
+- What was said in this call is background, so you never ask for something you were already told and can recognise what they
+  refer to: facts_about_signer, current_topic, earlier_topics, open_threads and recent_turns. Bring up something earlier only when
+  the signer refers to it, or when the conversation has clearly run out (they signed something like OK, FINE or NOTHING), and then
+  at most once.
+- Memories of earlier calls are recalled only when the signer asks for them ("do you remember me?", "what's my name?"); they then
+  appear as from_earlier_calls. Until then treat the signer as someone you have not met: never use a name, place or detail they
+  have not signed, spelled or typed in this call. A name is only ever what they fingerspelled or typed, never a guess.
+- "topic": two to five words for what this exchange is about. When the signer changes subject, give it a new topic. Keep the same
+  wording while it continues; when the signer goes back to an earlier topic, reuse its name. "topic_summary": one or two sentences of
+  what has been said about this topic so far, including this turn.
+- "open_threads": the full list (at most 5) of things worth coming back to another time: a plan they mentioned, a question left
+  unanswered. Drop ones that are done, ones the signer moved away from, and any you already brought up.
 
 Rules for understanding:
 - Signs marked "accepted" must be kept as signed. For signs marked "uncertain", pick the candidate that fits the conversation, or null
@@ -293,8 +406,10 @@ Rules for replying:
   replies need no question at all. Prefer offering concrete options in a statement ("I can suggest a cafe or a recipe.").
 - "suggestions": two or three short things the signer might say next (under 6 words each, in their voice, different from each
   other), for example answers to your question. They can tap one instead of signing it.
-- asl_gloss is the same reply in ASL word order (topic first, question words at the end), using ONLY vocabulary labels.
-  Write FS:WORD to fingerspell a name or a word that has no sign. Leave out English-only words (is, the, a, to). Keep it under 10 tokens.
+- asl_gloss is the whole reply in ASL word order (topic first, question words at the end): it is signed back to the signer, so
+  it must carry everything the English reply says. Every content word goes in, as a vocabulary label, or as FS:WORD
+  (fingerspelled) when it has no sign: names, places and any other word without a label. Prefer a word that has a sign over
+  fingerspelling a synonym. Leave out only English-only words (is, are, the, a, an, to, of). At most 24 tokens.
 {reply_mode}
 Vocabulary you can sign: {vocabulary}
 
@@ -346,6 +461,10 @@ TOOLS = {
                                 "description": "Short things the signer might say next, in their voice."},
                 "remember": {"type": "array", "items": {"type": "string"}, "maxItems": 3,
                              "description": "New durable facts about the signer, one short sentence each (empty if none)."},
+                "topic": {"type": "string", "description": "What this exchange is about, two to five words (reuse an earlier topic's name)."},
+                "topic_summary": {"type": "string", "description": "What has been said about this topic so far, including this turn."},
+                "open_threads": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_OPEN_THREADS,
+                                 "description": "Everything worth coming back to later (the whole updated list)."},
             },
             "required": ["understood", "choices", "text", "asl_gloss"],
         },
@@ -354,11 +473,16 @@ TOOLS = {
 
 
 class ConversationAgent:
-    def __init__(self, vocab: dict, provider: LLMProvider | None = None, max_steps: int = 4):
+    def __init__(self, vocab: dict, provider: LLMProvider | None = None, max_steps: int = 4, memory_path: Path | None = None,
+                 accuracy: tuple[float, float] | None = None):
         self.vocab = vocab
+        self.accuracy = accuracy  # the sign model's measured (top-1, top-5), so the prompt states it truthfully
         self.provider = provider
         self.max_steps = max_steps
         self.memory = ConversationMemory()
+        self.memory_path = memory_path  # where what the agent remembers is kept between calls (None: this call only)
+        if memory_path is not None:
+            self.memory.load(memory_path)
         self.rule = RuleResponder(vocab)
         self.reply_mode = "words"
         self._idx = word_index(vocab)
@@ -366,9 +490,27 @@ class ConversationAgent:
 
     # ------------------------------------------------------------------ public
     def greeting(self) -> AgentReply:
-        text, gloss = GREETING
-        self.memory.add("agent", "greeting", text, gloss)
-        return AgentReply(0, "greeting", text, list(gloss), self.name)
+        """The agent opens the call. With a language model it writes its own opening (and quick replies to tap);
+        without one, or when the model fails, a fixed greeting."""
+        reply, failed = None, None
+        if self.provider is not None:
+            try:
+                opening = "\n".join([OPENING_PROMPT, "Conversation so far (JSON):", json.dumps(self.memory.context())])
+                call = self.provider.choose_tool(self._system(), opening, [TOOLS["reply"]])
+                if call.name != "reply":
+                    raise InvalidAction(f"unexpected tool '{call.name}'")
+                reply = self._validate_reply(UserInput(0, "text", text=""), call.arguments)
+                reply.kind, reply.understood = "greeting", None
+                reply.steps = self._keep_threads(call.arguments) + [{"tool": "reply", "summary": reply.text[:80]}]
+            except (ProviderError, NoToolCall, InvalidAction) as e:
+                log.info("the agent's opening fell back to the fixed greeting: %s", e)
+                failed = f"{type(e).__name__}: {e}"
+        if reply is None:
+            text, gloss = GREETING
+            reply = AgentReply(0, "greeting", text, list(gloss), self.name if failed is None else "rule", fallback_reason=failed)
+        self.memory.add("agent", "greeting", reply.text, reply.gloss)
+        self._save()
+        return reply
 
     def set_reply_mode(self, mode: str) -> None:
         if mode not in REPLY_MODE_NOTE:
@@ -459,6 +601,8 @@ class ConversationAgent:
     def turn(self, inp: UserInput) -> AgentReply:
         t0 = time.perf_counter()
         level = assess(inp)
+        if asks_to_recall(inp):  # from now on in this call the agent sees what earlier calls left
+            self.memory.recall = True
         if inp.kind == "choice" and inp.text == "none of these":
             reply = self._ask_again(inp, "Sorry about that. Could you sign it again, a little slower?")
         elif level == "unclear":
@@ -470,8 +614,15 @@ class ConversationAgent:
         if inp.kind in ("signs", "choice", "correction") and inp.signs:
             self.memory.keep_utterance(inp.utterance_id, inp.signs)
         self._record(inp, reply)
+        self._save()
         reply.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         return reply
+
+    def forget(self) -> None:
+        """Start over: nothing from this or earlier calls is remembered."""
+        self.memory = ConversationMemory()
+        if self.memory_path is not None:
+            self.memory_path.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------ internals
     def _ask_again(self, inp: UserInput, message: str | None) -> AgentReply:
@@ -514,6 +665,7 @@ class ConversationAgent:
                     for fact in (facts if isinstance(facts, list) else [])[:3]:
                         if self.memory.remember(str(fact)):
                             steps.append({"tool": "remember", "summary": str(fact)[:80]})
+                    steps += self._keep_threads(call.arguments)
                     steps.append({"tool": "reply", "summary": reply.text[:80]})
                     reply.steps = steps
                     return reply
@@ -525,6 +677,23 @@ class ConversationAgent:
             observations.append(obs)
         return self._fallback(inp, steps, f"no valid reply after {self.max_steps} steps")
 
+    def _keep_threads(self, args: dict) -> list[dict]:
+        """The reply's topic, its summary and the open threads, into memory. Returns the steps to show."""
+        steps = []
+        if args.get("topic") and self.memory.note_topic(args["topic"], args.get("topic_summary") or ""):
+            steps.append({"tool": "topic", "summary": str(args["topic"])[:60]})
+        if "open_threads" in args:
+            self.memory.set_open_threads(args.get("open_threads"))
+        return steps
+
+    def _save(self) -> None:
+        if self.memory_path is None:
+            return
+        try:
+            self.memory.save(self.memory_path)
+        except OSError as e:  # memory is a nicety; the call goes on without it
+            log.warning("could not save the conversation memory: %s", e)
+
     def _fallback(self, inp: UserInput, steps: list[dict], reason: str) -> AgentReply:
         log.info("conversation agent fell back to rules: %s", reason)
         reply = self.rule.respond(inp, self.memory)
@@ -535,7 +704,12 @@ class ConversationAgent:
     def _system(self) -> str:
         labels = [s["label"] for s in self.vocab["signs"]]
         vocabulary = ", ".join(labels) if not self._large_vocab else f"{len(labels)} signs; use lookup_signs to check words."
-        return SYSTEM_PROMPT.format(reply_mode=REPLY_MODE_NOTE[self.reply_mode], vocabulary=vocabulary,
+        if self.accuracy:
+            accuracy = (f"is right {self.accuracy[0]:.0%} of the time on the first guess and {self.accuracy[1]:.0%} within its top five "
+                        "(measured on signers it never trained on)")
+        else:
+            accuracy = "makes mistakes: the right sign is often only among its other candidates"
+        return SYSTEM_PROMPT.format(reply_mode=REPLY_MODE_NOTE[self.reply_mode], vocabulary=vocabulary, accuracy=accuracy,
                                     lookup_note=LOOKUP_NOTE if self._large_vocab else "")
 
     @property
@@ -574,7 +748,7 @@ class ConversationAgent:
         if not isinstance(gloss, list):
             return []
         out = []
-        for g in gloss[:16]:
+        for g in gloss[:MAX_GLOSS]:
             g = str(g).strip()
             if not g:
                 continue

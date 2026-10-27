@@ -5,7 +5,7 @@ import asyncio
 import logging
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -18,6 +18,7 @@ from ..vision.recognizer import load_demo_scenarios
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
+GREET = "greet"  # queued first on a conversation socket: the agent opens the call
 
 
 def svc(request: Request):
@@ -57,6 +58,26 @@ def create_session(request: Request, body: CreateSessionIn | None = None):
 @router.get("/sessions", response_model=list[SessionSummary])
 def list_sessions(request: Request):
     return svc(request).list_sessions()
+
+
+@router.delete("/conversation/memory", status_code=204)
+def forget_conversations(request: Request):
+    """The agent forgets everything it remembered from earlier calls."""
+    svc(request).forget_conversations()
+
+
+@router.get("/spelling/words")
+def spelled_words(request: Request) -> dict:
+    """Names and words the signer spells often: fingerspelled readings close to one of them become that word."""
+    return {"words": svc(request).spelled_words.list()}
+
+
+@router.put("/spelling/words")
+def set_spelled_words(request: Request, body: dict = Body(...)) -> dict:
+    words = body.get("words")
+    if not isinstance(words, list):
+        raise HTTPException(422, "'words' must be a list of strings.")
+    return {"words": svc(request).spelled_words.set([w for w in words if isinstance(w, str)])}
 
 
 @router.delete("/sessions")
@@ -269,10 +290,20 @@ async def conversation(ws: WebSocket):
         """Answers utterances one at a time, in order, so each turn sees the memory of the ones before it."""
         while True:
             inp = await turns.get()
+            if inp is None:
+                turns.task_done()
+                return
             try:
-                if inp is None:
-                    return
-                reply = await run_in_threadpool(conv.respond, inp)
+                if inp == GREET:
+                    reply = await run_in_threadpool(conv.greeting)
+                else:
+                    reply = await run_in_threadpool(conv.respond, inp)
+            except Exception as e:  # a bug must not leave the page waiting on "thinking" forever: say so instead
+                log.exception("the agent failed to answer utterance %s", getattr(inp, "utterance_id", None))
+                reply = {"type": "agent_reply", "utterance_id": getattr(inp, "utterance_id", 0), "kind": "missed",
+                         "text": "Something went wrong while answering that. Please sign it again.", "gloss": [], "signs": [],
+                         "agent": "error", "words": [], "steps": [], "fallback_reason": f"{type(e).__name__}: {e}"[:200]}
+            try:
                 await send(reply)
             except Exception:  # the socket may have closed while the agent was answering
                 log.debug("could not deliver agent reply %s", getattr(inp, "utterance_id", None), exc_info=True)
@@ -287,7 +318,9 @@ async def conversation(ws: WebSocket):
     worker = asyncio.create_task(agent_worker())
     try:
         await send(conv.ready_message())
-        await send(await run_in_threadpool(conv.greeting))
+        # the agent opens the call; with a language model that takes a moment, so it runs like any other turn
+        await send({"type": "agent_thinking", "utterance_id": 0, "input": "opening"})
+        turns.put_nowait(GREET)
         while True:
             m = await ws.receive()
             if m["type"] == "websocket.disconnect":
@@ -350,6 +383,12 @@ async def conversation(ws: WebSocket):
                 await enqueue(conv.utterances(out))
                 if conv.tr.spelling is not None and (preview := await run_in_threadpool(conv.spelling_preview)):
                     await send(preview)
+                if conv.spelling_ended():  # hands lowered: read the word now, no "Done" tap needed
+                    msgs, inp = await run_in_threadpool(conv.spell, {"type": "spell", "on": False})
+                    for x in msgs:
+                        await send(x)
+                    if inp is not None:
+                        await enqueue([inp])
     except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     finally:

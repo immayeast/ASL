@@ -13,7 +13,7 @@ test('conversation: the agent greets, answers a typed message, and replies in AS
   await page.goto('/')
   await page.getByRole('button', { name: 'Start conversation' }).click()
   const call = page.getByRole('dialog', { name: 'Conversation call' })
-  await expect(call.getByText(/Hi! I'm ASL Bridge/)).toBeVisible({ timeout: 30_000 })
+  await expect(call.getByText(/Hi! I'm the ASL Conversation Agent/)).toBeVisible({ timeout: 30_000 })
   await expect(call.getByText('No hands in view')).toBeVisible({ timeout: 30_000 })
 
   await call.getByRole('button', { name: 'Type instead' }).click()
@@ -25,7 +25,7 @@ test('conversation: the agent greets, answers a typed message, and replies in AS
   await call.getByRole('radio', { name: 'ASL' }).click()
   await call.getByLabel('Type a message').fill('what is your name')
   await call.getByRole('button', { name: 'Send' }).click()
-  const tile = call.getByRole('region', { name: 'ASL Bridge' })
+  const tile = call.getByRole('region', { name: 'ASL Conversation Agent' })
   await expect(tile.getByRole('list', { name: 'Reply in ASL' })).toContainText('NAME', { timeout: 15_000 })
   await expect(tile.getByText(/fingerspelling/)).toBeVisible({ timeout: 10_000 })
   if (process.env.E2E_SCREENSHOTS) {

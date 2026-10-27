@@ -18,8 +18,8 @@ folder and pass both folders to the trainer:
   python scripts/train_sign_model.py --clips data/sign_clips data/sign_clips_islr
 
 It uses all CPU cores but one (--workers), prints progress, and can be stopped and rerun: finished clips are
-skipped. Output: data/sign_clips/<split>/<video>.npy (landmark x/y per frame: hands, arms, shoulders, head, eyebrows,
-eyes, mouth) and <split>.csv.
+skipped (clips from before body-v3, without hand depth, are redone). Output: data/sign_clips/<split>/<video>.npy
+(landmark x/y per frame: hands, arms, shoulders, head, eyebrows, eyes, mouth; and the hands' z) and <split>.csv.
 """
 from __future__ import annotations
 
@@ -65,22 +65,22 @@ ISLR_FPS = 30.0
 
 
 def islr_clip(path: str, step: int) -> np.ndarray:
-    """One asl-signs parquet file -> (T, KEEP, 2) float16 at the app's frame rate, NaN where not detected."""
+    """One asl-signs parquet file -> (T, KEEP, 3) float16 at the app's frame rate, NaN where not detected."""
     import pyarrow.parquet as pq
 
     from app.vision import sign_model as M
 
-    t = pq.read_table(_open_islr(path), columns=["frame", "type", "landmark_index", "x", "y"])
+    t = pq.read_table(_open_islr(path), columns=["frame", "type", "landmark_index", "x", "y", "z"])
     frame = t["frame"].to_numpy()
     kind = t["type"].to_pylist()
     idx = t["landmark_index"].to_numpy() + np.array([ISLR_OFFSETS[k] for k in kind])
-    xy = np.stack([t["x"].to_numpy(zero_copy_only=False), t["y"].to_numpy(zero_copy_only=False)], 1).astype(np.float32)
+    xyz = np.stack([t[c].to_numpy(zero_copy_only=False) for c in ("x", "y", "z")], 1).astype(np.float32)
     frames, row = np.unique(frame, return_inverse=True)
-    hol = np.full((len(frames), M.N_HOLISTIC, 2), np.nan, np.float32)
-    hol[row, idx] = xy
+    hol = np.full((len(frames), M.N_HOLISTIC, 3), np.nan, np.float32)
+    hol[row, idx] = xyz
     hol = hol[::step]
     has_hand = M._detected(hol, M.LEFT_HAND) | M._detected(hol, M.RIGHT_HAND)
-    return compact(hol) if has_hand.sum() >= 3 else np.zeros((0, len(KEEP), 2), np.float16)
+    return compact(hol) if has_hand.sum() >= 3 else np.zeros((0, len(KEEP), 3), np.float16)
 
 
 _ZIPS: dict = {}
@@ -135,7 +135,7 @@ def _landmarker():
     from app.config import Settings
     from app.services.live import StreamingLandmarker
 
-    return StreamingLandmarker(Settings().mediapipe_dir, use_face=True)
+    return StreamingLandmarker(Settings().mediapipe_dir, use_face=True, parallel=False)  # one per core already
 
 
 def extract_one(video: str, out: str) -> tuple[str, int, float]:
@@ -147,11 +147,11 @@ def extract_one(video: str, out: str) -> tuple[str, int, float]:
     lm = _landmarker()  # fresh per clip: VIDEO-mode tracking must not carry over from the previous video
     try:
         hol = np.stack([M.holistic_frame(lm.detect(img, t, k + 1)) for k, (t, img) in enumerate(frames)]) if frames \
-            else np.zeros((0, M.N_HOLISTIC, 2), np.float32)
+            else np.zeros((0, M.N_HOLISTIC, 3), np.float32)
     finally:
         lm.close()
     has_hand = M._detected(hol, M.LEFT_HAND) | M._detected(hol, M.RIGHT_HAND) if len(hol) else np.zeros(0, bool)
-    clip = compact(hol) if has_hand.sum() >= 3 else np.zeros((0, len(KEEP), 2), np.float16)  # empty = no usable hands
+    clip = compact(hol) if has_hand.sum() >= 3 else np.zeros((0, len(KEEP), 3), np.float16)  # empty = no usable hands
     tmp = out + ".tmp.npy"
     np.save(tmp, clip)
     os.replace(tmp, out)
@@ -223,16 +223,20 @@ def main(argv=None) -> int:
         missing = [m for m in (HAND_MODEL, POSE_MODEL, FACE_MODEL) if not (mp_dir / m).exists()]
         if missing:  # without them the clips would silently lack the body or the face
             raise SystemExit(f"Missing {', '.join(missing)} in {mp_dir}. Run: python scripts/download_models.py")
-    todo = []
+    todo, upgrade = [], 0
     for split, video, _sign, _signer in keep:
         (args.out / split).mkdir(parents=True, exist_ok=True)
         out = args.out / split / clip_name(video)
-        if not out.exists():
+        old = out.exists() and not _has_depth(out)  # extracted before body-v3: redo it to add hand depth
+        if not out.exists() or old:
             if "::" not in str(video) and not Path(video).exists():
-                print(f"missing {video}", file=sys.stderr)
+                if not old:  # an old clip whose video is gone is kept as it is
+                    print(f"missing {video}", file=sys.stderr)
                 continue
+            upgrade += old
             todo.append((str(video), str(out)))
-    print(f"{len(keep) - len(todo)} clips already done, {len(todo)} to go with {args.workers} workers.", flush=True)
+    print(f"{len(keep) - len(todo)} clips already done, {len(todo)} to go with {args.workers} workers"
+          f"{f' ({upgrade} of them to add hand depth)' if upgrade else ''}.", flush=True)
     t0, done, no_hands = time.time(), 0, 0
     if todo:
         with ProcessPoolExecutor(args.workers, initializer=_init_worker) as pool:
@@ -262,6 +266,13 @@ def main(argv=None) -> int:
             print(f"{split}: {len(lines)} clips of {len({s for _, s, _ in lines})} signs -> {args.out / f'{split}.csv'}")
     print("Next: python scripts/train_sign_model.py --clips", args.out)
     return 0
+
+
+def _has_depth(path: Path) -> bool:
+    try:
+        return np.load(path, mmap_mode="r").shape[-1] >= 3
+    except (OSError, ValueError):
+        return False
 
 
 def clip_name(video: Path) -> str:

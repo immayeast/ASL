@@ -39,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
-from sign_training.clips import BACKEND, KEEP, expand, norm  # noqa: E402
+from sign_training.clips import BACKEND, KEEP, expand, has_depth, norm  # noqa: E402
 
 from app.vision import sign_model as M  # noqa: E402
 
@@ -61,8 +61,16 @@ def load_split(root: Path, split: str) -> list[tuple[np.ndarray, str, str]]:
     return out
 
 
+PREFIX_P = 0.25  # set from --prefix in main()
+
+
 def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Random speed, trimming, frame drops, rotation/scale/stretch/shift, hand jitter, and sometimes no face."""
+    """Random speed, trimming, frame drops, rotation/scale/stretch/shift, hand jitter, and sometimes no face. Hand
+    depth (z, when the clip has it) is scaled with x/y and jittered like them. A share (PREFIX_P) of clips is cut to
+    its first 45-75%, so the model also learns a sign from its beginning: the app reads a sign while it is still
+    being signed and shows the word early when that guess is confident."""
+    if len(clip) > 8 and rng.random() < PREFIX_P:
+        clip = clip[:max(6, round(len(clip) * rng.uniform(0.45, 0.75)))]
     t = len(clip)
     idx = np.arange(0, t, rng.uniform(0.75, 1.33))
     cut = max(1, int(0.15 * len(idx)) + 1)
@@ -71,9 +79,12 @@ def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     idx = idx[rng.random(len(idx)) > 0.1] if len(idx) > 8 else idx
     c = clip[np.clip(np.round(idx).astype(int), 0, t - 1)].copy()
     ang = np.deg2rad(rng.uniform(-12, 12))
-    rot = np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]], np.float32) * rng.uniform(0.85, 1.15)
+    scale = rng.uniform(0.85, 1.15)
+    rot = np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]], np.float32) * scale
     rot[1] *= rng.uniform(0.9, 1.1)  # cameras differ in aspect ratio
-    c = (c - 0.5) @ rot.T + 0.5 + rng.uniform(-0.06, 0.06, 2).astype(np.float32)
+    c[..., :2] = (c[..., :2] - 0.5) @ rot.T + 0.5 + rng.uniform(-0.06, 0.06, 2).astype(np.float32)
+    if c.shape[-1] > 2:
+        c[..., 2] *= scale
     c[:, HAND_COLS] += rng.normal(0, 0.003, c[:, HAND_COLS].shape).astype(np.float32)
     r = rng.random()
     if r < 0.15:
@@ -83,7 +94,33 @@ def augment(clip: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return c
 
 
-BODY_VERSION = 2  # set from --input in main()
+BODY_VERSION = 3  # set from --input in main()
+
+
+def location_profiles(train, val, test, cls, p_val, p_test, y_val, y_test) -> dict:
+    """Each sign's average location (sign_model.location_histogram) over its training clips, and the weight that gives
+    the best val top-1 when the model's probabilities are reweighted by how well a clip's location matches (0: off)."""
+    n = len(cls)
+    prof = np.full((n, M.LOC_SIZE), 1e-3, np.float32)
+    for clip, sign, _ in train:
+        prof[cls[sign]] += M.location_histogram(expand(clip))
+    half = M.LOC_SIZE // 2
+    prof[:, :half] /= prof[:, :half].sum(axis=1, keepdims=True)
+    prof[:, half:] /= prof[:, half:].sum(axis=1, keepdims=True)
+
+    def top1(probs, hists, ys, w):
+        if w <= 0:
+            return topk(probs, ys, 1)
+        hits = [int(np.argmax(M.location_rescore(pr, h, prof, w))) == t for pr, h, t in zip(probs, hists, ys)]
+        return float(np.mean(hits)) if hits else float("nan")
+
+    h_val = [M.location_histogram(expand(c)) for c, _, _ in val]
+    scores = {w: top1(p_val, h_val, y_val, w) for w in (0.0, 0.25, 0.5, 1.0, 2.0)}
+    best = max(scores, key=lambda w: (scores[w], -w))
+    h_test = [M.location_histogram(expand(c)) for c, _, _ in test]
+    print("Sign locations, val top-1 by weight: " + ", ".join(f"{w:g}: {v:.1%}" for w, v in scores.items())
+          + (f"; using {best:g}" if best > 0 else "; not using them (no gain)"))
+    return {"weight": best, "profiles": np.round(prof, 5).tolist(), "test_top1": top1(p_test, h_test, y_test, best)}
 
 
 def windows(clips, body: bool, rng=None):
@@ -120,14 +157,17 @@ def main(argv=None) -> int:
     ap.add_argument("--clips", type=Path, nargs="+", default=[Path("data/sign_clips")],
                     help="one or more clip folders from scripts/extract_sign_clips.py (e.g. ASL Citizen and asl-signs)")
     ap.add_argument("--arch", choices=("body", "published"), default="body")
-    ap.add_argument("--input", choices=sorted(M.BODY_VERSIONS), default=M.BODY2_INPUT,
-                    help="body model input: body-v2 (default) adds hand-to-face distances, facial expression and movement")
+    ap.add_argument("--input", choices=sorted(M.BODY_VERSIONS), default=M.BODY3_INPUT,
+                    help="body model input: body-v3 (default) adds hand depth, hands touching and camera-shape "
+                         "correction to body-v2's hand-to-face distances, facial expression and movement")
     ap.add_argument("--teacher", type=Path, default=BACKEND / "assets" / "sign_model" / M.MODEL_FILE,
                     help="the published model (TFLite)")
     ap.add_argument("--out", type=Path, default=Path("runs/sign_model"))
     ap.add_argument("--personal", default=str(BACKEND / "data" / "personal"),
                     help="folder of clips saved from your corrections in the app ('none' to leave them out)")
     ap.add_argument("--personal-weight", type=float, default=3.0, help="how much more often a personal clip is drawn")
+    ap.add_argument("--prefix", type=float, default=0.25,
+                    help="share of training clips cut to their beginning, for early recognition (0 = off)")
     ap.add_argument("--epochs", type=int, default=0, help="default: 80 for body, 40 for published; fewer for sets over 10,000 clips")
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=0.0, help="default: 1e-3 for body, 2e-4 for published")
@@ -140,8 +180,9 @@ def main(argv=None) -> int:
                     help="install only if test top-1 beats the installed model's (the replaced model is kept in previous/)")
     args = ap.parse_args(argv)
     body = args.arch == "body"
-    global BODY_VERSION
+    global BODY_VERSION, PREFIX_P
     BODY_VERSION = M.BODY_VERSIONS[args.input]
+    PREFIX_P = args.prefix
     epochs = args.epochs or (80 if body else 40)
     lr = args.lr or (1e-3 if body else 2e-4)
 
@@ -156,6 +197,11 @@ def main(argv=None) -> int:
     train, val, test = ([r for root in args.clips for r in load_split(root, s)] for s in ("train", "val", "test"))
     if not train:
         raise SystemExit(f"No training clips in {' '.join(map(str, args.clips))}. Run scripts/extract_sign_clips.py first.")
+    flat = [r[0] for r in train + val + test]
+    no_depth = sum(not has_depth(c) for c in flat)
+    if body and BODY_VERSION >= 3 and no_depth:
+        print(f"{no_depth} of {len(flat)} clips have no hand depth (extracted before body-v3); the model learns them "
+              "from x/y only. Rerun scripts/extract_sign_clips.py on their folder to add it.")
     if args.personal != "none":
         known = {norm(s): s for s in {r[1] for r in train} | set(M.SIGNS)}
         mine = [(c, known.get(norm(s), norm(s)), "me") for c, s, _ in load_split(Path(args.personal), "train")]
@@ -186,7 +232,7 @@ def main(argv=None) -> int:
     teacher = from_tflite(args.teacher).to(device).eval()
     if body:
         student = SignTransformer(num_classes=len(signs), hidden=256, layers=4, heads=4, ff=512, dropout=0.3,
-                                  n_features=M.BODY2_FEATURES if BODY_VERSION >= 2 else M.BODY_FEATURES)
+                                  n_features=M.FEATURE_SIZES[BODY_VERSION])
     else:
         student = copy.deepcopy(teacher)
         old_head = student.head[1]
@@ -260,6 +306,8 @@ def main(argv=None) -> int:
     y = np.array([cls[s] for _, s, _ in test], int)
     p = predict(student, test)
     known = np.array([s in M.SIGNS for _, s, _ in test], bool)
+    early = [(c[:max(6, round(len(c) * 0.6))], s, who) for c, s, who in test]  # the first 60% of each sign
+    p60 = predict(student, early)
     pt = predict(teacher, [r for r in test if r[1] in M.SIGNS], as_teacher=True) if known.any() else np.zeros((0, 250))
     yt = np.array([M.SIGNS.index(s) for _, s, _ in test if s in M.SIGNS], int)
     report = {
@@ -269,8 +317,14 @@ def main(argv=None) -> int:
         "test_known_signs_top1": topk(p[known], y[known], 1), "test_known_signs_top5": topk(p[known], y[known], 5),
         "test_new_signs_top1": topk(p[~known], y[~known], 1), "test_new_signs_top5": topk(p[~known], y[~known], 5),
         "published_known_signs_top1": topk(pt, yt, 1), "published_known_signs_top5": topk(pt, yt, 5),
+        "test_first60_top1": topk(p60, y, 1),
         "test_known_clips": int(known.sum()), "test_new_clips": int((~known).sum()),
     }
+    location = None
+    if body and val:  # where each sign is usually made relative to the face; kept only if it helps on held-out signers
+        location = location_profiles(train, val, test, cls, predict(student, val), p, y_val, y)
+        if location:
+            report.update(test_top1_with_location=location["test_top1"], location_weight=location["weight"])
     pct = lambda v: "  n/a" if v != v else f"{100 * v:4.0f}%"  # noqa: E731
     print(f"""
 Test split: {report['test_signers']} signers the model never trained on.
@@ -279,7 +333,8 @@ Test split: {report['test_signers']} signers the model never trained on.
   Ours, signs the published model knows   {pct(report['test_known_signs_top1'])}   {pct(report['test_known_signs_top5'])}   {int(known.sum())}
   Published model, same clips             {pct(report['published_known_signs_top1'])}   {pct(report['published_known_signs_top5'])}   {int(known.sum())}
   Ours, new signs                         {pct(report['test_new_signs_top1'])}   {pct(report['test_new_signs_top5'])}   {int((~known).sum())}
-(Ours chooses among {len(signs)} signs and the published model among 250, so compare with that in mind.)
+  Ours, from the first 60% of each sign   {pct(report['test_first60_top1'])}           {len(y)}
+{f"  Ours, checked against sign locations   {pct(location['test_top1'])}           {len(y)}" + chr(10) if location else ""}(Ours chooses among {len(signs)} signs and the published model among 250, so compare with that in mind.)
 """)
 
     # ---------------------------------------------------------------- export to ONNX and install
@@ -303,6 +358,8 @@ Test split: {report['test_signers']} signers the model never trained on.
         raise SystemExit(f"ONNX export disagrees with PyTorch (max difference {np.abs(got - ref).max():.4f}); not installing")
     version = f"asl-{args.arch}-{len(signs)}-{time.strftime('%Y%m%d-%H%M')}"
     info = {"signs": signs, "version": version, "input": args.input if body else "published-v1", "report": report}
+    if location and location["weight"] > 0:
+        info["location"] = {"weight": location["weight"], "profiles": location["profiles"]}
     (args.out / M.FINETUNED_INFO).write_text(json.dumps(info, indent=1))
     print(f"Saved {onnx_path} ({onnx_path.stat().st_size / 1e6:.1f} MB) and {args.out / M.FINETUNED_INFO}")
     dest = BACKEND / "assets" / "sign_model"

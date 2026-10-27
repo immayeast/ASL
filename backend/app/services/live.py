@@ -57,17 +57,35 @@ class _NoDetector:
         return {}
 
 
-class StreamingLandmarker:
-    """MediaPipe hand (and optionally pose) landmarkers in VIDEO mode, kept open for one live session
-    so tracking carries over from frame to frame."""
+# What the call view draws: the upper body (pose 0-24) and, of the face mesh, its outline, eyebrows, eyes and lips,
+# in the order the page joins them (see OVERLAY_FACE_PARTS in frontend/src/components/call.tsx).
+OVERLAY_POSE = 25
+_FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176,
+              149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+_BROWS = [70, 63, 105, 66, 107, 300, 293, 334, 296, 336]
+_EYES = [33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380]
+_LIPS = [61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91]
+OVERLAY_FACE = np.array(_FACE_OVAL + _BROWS + _EYES + _LIPS)
 
-    def __init__(self, model_dir, use_pose: bool = True, min_confidence: float = 0.5, use_face: bool = False):
+
+class StreamingLandmarker:
+    """MediaPipe hand (and optionally pose and face) landmarkers in VIDEO mode, kept open for one live session
+    so tracking carries over from frame to frame.
+
+    With ``parallel`` the pose and face models run on their own threads while the hand model runs (MediaPipe releases
+    the GIL), so a frame takes about as long as the hand model alone instead of all three in a row. Extraction runs
+    one landmarker per CPU core already and turns it off."""
+
+    def __init__(self, model_dir, use_pose: bool = True, min_confidence: float = 0.5, use_face: bool = False,
+                 parallel: bool = True):
         from mediapipe.tasks.python import BaseOptions, vision
 
         self._last_ts = -1
+        # Finding a hand that is not tracked yet (the second hand coming up) uses a lower threshold than keeping one:
+        # MediaPipe's palm detector sees the whole frame shrunk to 192 pixels, where a second hand is small.
         self.hands = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=str(model_path(model_dir, HAND_MODEL))),
-            running_mode=vision.RunningMode.VIDEO, num_hands=2, min_hand_detection_confidence=min_confidence,
+            running_mode=vision.RunningMode.VIDEO, num_hands=2, min_hand_detection_confidence=min(min_confidence, 0.25),
             min_hand_presence_confidence=min_confidence, min_tracking_confidence=min_confidence))
         self.pose = None
         if use_pose and (model_dir / POSE_MODEL).exists():
@@ -77,27 +95,44 @@ class StreamingLandmarker:
         if use_face and (model_dir / FACE_MODEL).exists():
             self.face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
                 base_options=BaseOptions(model_asset_path=str(model_dir / FACE_MODEL)), running_mode=vision.RunningMode.VIDEO, num_faces=1))
+        self._pool = None
+        if parallel and (self.pose is not None or self.face is not None):
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mediapipe")
+
+    def _pose(self, img, ts):
+        pr = self.pose.detect_for_video(img, ts)
+        return np.array([[p.x, p.y, p.z] for p in pr.pose_landmarks[0]], dtype=np.float32) if pr.pose_landmarks else None
+
+    def _face(self, img, ts):
+        fr = self.face.detect_for_video(img, ts)
+        return np.array([[p.x, p.y, p.z] for p in fr.face_landmarks[0]], dtype=np.float32) if fr.face_landmarks else None
 
     def detect(self, frame_bgr: np.ndarray, t_ms: float, index: int) -> FrameLandmarks:
         ts = max(int(t_ms), self._last_ts + 1)  # MediaPipe needs strictly increasing timestamps
         self._last_ts = ts
         img = _mp_image(frame_bgr)
+        pending = {}
+        if self._pool is not None:  # pose and face alongside the hands
+            pending = {name: self._pool.submit(fn, img, ts) for name, fn in (("pose", self._pose), ("face", self._face))
+                       if getattr(self, name) is not None}
         res = self.hands.detect_for_video(img, ts)
         hands = [HandObservation(np.array([[p.x, p.y, p.z] for p in lm], dtype=np.float32), hd[0].category_name, float(hd[0].score))
                  for lm, hd in zip(res.hand_landmarks, res.handedness)]
-        pose = None
-        if self.pose is not None:
-            pr = self.pose.detect_for_video(img, ts)
-            if pr.pose_landmarks:
-                pose = np.array([[p.x, p.y, p.z] for p in pr.pose_landmarks[0]], dtype=np.float32)
-        face = None
-        if self.face is not None and hands:  # the sign model only reads frames with a hand
-            fr = self.face.detect_for_video(img, ts)
-            if fr.face_landmarks:
-                face = np.array([[p.x, p.y, p.z] for p in fr.face_landmarks[0]], dtype=np.float32)
+        if pending:
+            pose = pending["pose"].result() if "pose" in pending else None
+            face = pending["face"].result() if "face" in pending else None
+        else:
+            pose = self._pose(img, ts) if self.pose is not None else None
+            face = self._face(img, ts) if self.face is not None and hands else None
+        if not hands:
+            face = None  # the sign model only reads frames with a hand
         return FrameLandmarks(index, t_ms, hands, pose, 0.5, face)
 
     def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
         self.hands.close()
         for m in (self.pose, self.face):
             if m is not None:
@@ -209,7 +244,16 @@ def judge(res: RecognitionResult) -> tuple[str, str]:
 SPLIT_MIN_MS = 900.0
 SPLIT_GAIN = 1.3
 SPLIT_MIN_SCORE = 0.3
-TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=1000.0)
+# Faster endings (see SegmenterConfig): mid-sign guesses every 250 ms; a sign read confidently from its first frames
+# (EARLY_ACCEPT on two guesses in a row) closes on a 150 ms pause instead of 350 ms, and the sentence then ends after
+# 500 ms instead of 800 ms; lowered hands end the sentence 300 ms after they drop.
+TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=800.0,
+                                        partial_every_ms=250.0, confident_hold_ms=150.0, confident_utterance_gap_ms=500.0,
+                                        rest_ms=300.0)
+# Spelling ends by itself once the hands have been down (out of the picture, or at its bottom edge) this long.
+SPELL_REST_MS = 700.0
+SPELL_REST_Y = 0.9
+EARLY_ACCEPT = 0.85  # an early guess this sure (and accepted by judge()), twice in a row, marks the sign confident
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
 
@@ -252,6 +296,8 @@ class LiveTranslator:
         self._utterance_brows: list[tuple[float, float]] = []
         # while the signer fingerspells, frames are collected here (Holistic layout) instead of read as signs
         self.spelling: list[np.ndarray] | None = None
+        self.spell_hand_t: float | None = None  # when a hand was last up while spelling
+        self._early: tuple[int, str] | None = None  # (segment, label) of the last confident mid-sign guess
 
     # ------------------------------------------------------------------ status
     def _pick_method(self) -> str | None:
@@ -270,9 +316,11 @@ class LiveTranslator:
         elif self.method == "gesture_pretrained":
             notes.append("No sign model: only the I LOVE YOU handshape can be recognized. Run scripts/download_sign_model.py or train the classifier on the Teach page.")
         labels = (st.get("heads", {}).get("sequence", {}) or {}).get("labels") if self.method == "landmark_classifier" else st.get("supported_signs")
-        notes.append("Pause briefly between signs. Captions cover isolated signs from the supported vocabulary only.")
+        notes.append("Pause briefly between signs, and lower your hands when you are done to send the sentence. Captions cover isolated signs from the supported vocabulary only.")
+        body = getattr(rec, "body_version", 0) if self.method == "sign_transformer" else 0
         return {"type": "ready", "session_id": self.session_id, "method": self.method, "model_version": st.get("model_version"),
-                "signs": labels or [], "composer": self.composer.name, "notes": notes}
+                "model_input": f"body-v{body}" if body else None, "signs": labels or [], "composer": self.composer.name,
+                "notes": notes}
 
     # ------------------------------------------------------------------ input
     def _next(self, t_ms: float) -> None:
@@ -317,13 +365,20 @@ class LiveTranslator:
             if frame.landmarks.hands:
                 self.spelling.append(holistic_frame(frame.landmarks))
                 del self.spelling[:-600]
+                if not all(float(h.landmarks[0, 1]) >= SPELL_REST_Y for h in frame.landmarks.hands):
+                    self.spell_hand_t = frame.t_ms
             events = []
         else:
             events = self.segmenter.push(frame)
         tracking = {"type": "tracking", "t": frame.t_ms, "hands": len(frame.landmarks.hands), "state": self.segmenter.state,
                     "activity": round(frame.activity or 0.0, 2)}
-        if with_points:  # let the page draw what the tracker sees (2D points, rounded)
-            tracking["points"] = [np.round(h.landmarks[:, :2], 3).tolist() for h in frame.landmarks.hands]
+        if with_points:  # let the page draw what MediaPipe sees: hands (x, y, depth), upper body and face outline
+            lm = frame.landmarks
+            tracking["points"] = [np.round(h.landmarks[:, :3], 3).tolist() for h in lm.hands]
+            if lm.pose is not None:
+                tracking["pose"] = np.round(lm.pose[:OVERLAY_POSE, :2], 3).tolist()
+            if lm.face is not None and len(lm.face) >= 468:
+                tracking["face"] = np.round(lm.face[OVERLAY_FACE, :2], 3).tolist()
         out.messages.append(tracking)
         for ev in events:
             self._handle(ev, out)
@@ -336,22 +391,41 @@ class LiveTranslator:
             if self.method in ("sign_transformer", "landmark_classifier"):  # cheap enough to run mid-sign; the gesture model is not
                 res = self._recognize(ev.frames, mirrored=False)
                 if res is not None and res.candidate_signs:
-                    out.messages.append({"type": "partial", "segment_id": ev.segment_id, "candidates": self._cands(res, 3)})
+                    msg = {"type": "partial", "segment_id": ev.segment_id, "candidates": self._cands(res, 3)}
+                    if self._early_confident(ev.segment_id, res):
+                        msg["confident"] = True
+                    out.messages.append(msg)
         elif ev.kind == "discarded":
             out.messages.append({"type": "sign_discarded", "segment_id": ev.segment_id, "reason": "too short to be a sign"})
         elif ev.kind == "closed":
             for part in self._split(ev):
                 out.messages.append(self._finish_sign(part))
         elif ev.kind == "utterance_end":
+            self._early = None
             signs = [s for s in self._utterance if s.status in ("accepted", "uncertain")]
             if signs:
                 out.compose.append((self._utterance_id, signs))
             face = self.brows.marker(self._utterance_brows)
             out.messages.append({"type": "utterance_end", "utterance_id": self._utterance_id, "signs": len(self._utterance),
-                                 "composing": bool(signs), "face": face})
+                                 "composing": bool(signs), "face": face, "end_reason": ev.reason})
             self._utterance = []
             self._utterance_brows = []
             self._utterance_id += 1
+
+    def _early_confident(self, segment_id: int, res: RecognitionResult) -> bool:
+        """Whether a mid-sign guess is sure enough to show as the word and let the sign close on a short pause. It must
+        pass judge() and EARLY_ACCEPT, and agree with the previous guess on this sign. The finished sign is still read
+        in full, and that reading is the one that counts."""
+        top = res.candidate_signs[0]
+        sure = top.score >= EARLY_ACCEPT and judge(res)[0] == "accepted"
+        if not sure:
+            self._early = None
+            return False
+        if self._early == (segment_id, top.label):
+            self.segmenter.mark_confident(segment_id)
+            return True
+        self._early = (segment_id, top.label)
+        return False
 
     def _recognize(self, frames: list[StreamFrame], mirrored: bool) -> RecognitionResult | None:
         rec = self.recognizers.get(self.method) if self.method else None

@@ -1,10 +1,10 @@
-# ASL Bridge
+# ASL Conversation Agent
 
 An agentic interpreter for **isolated American Sign Language signs**. You upload a short video or image (or
 record one with the webcam), and the system returns the English word with an honest confidence. When the evidence
 is weak it looks again, asks the signer to confirm, or declines.
 
-> ASL Bridge recognizes one sign at a time from a 15-sign vocabulary. It is a course project, not a translator,
+> ASL Conversation Agent recognizes one sign at a time from a 15-sign vocabulary. It is a course project, not a translator,
 > and must not be used where a wrong word matters. See [docs/limitations.md](docs/limitations.md).
 
 Vocabulary: HELLO, THANK YOU, PLEASE, SORRY, YES, NO, HELP, MORE, WATER, EAT, BATHROOM, NAME, GOOD, FRIEND,
@@ -121,9 +121,38 @@ the published model's on the same clips, then installs `backend/assets/sign_mode
 backend to use it, and delete that file (and its `.json`) to go back. Your own clips work too: `--csv clips.csv`
 with columns `path,label,signer,split`. The sign list is in `scripts/sign_training/clips.py`, or pass `--signs file.txt`.
 
-The body model's input is `body-v2` (`--input`): on top of the hands, arms and face it measures each hand from the
-nose, eyes, ears, eyebrows and mouth, reads the eyebrows (raised or pressed down), eyes and mouth as expressions,
-and adds how fast the hands and arms move. `--input body-v1` trains the older layout.
+The body model's input is `body-v3` (`--input`). Like `body-v2` it measures each hand from the nose, eyes, ears,
+eyebrows and mouth, reads the eyebrows (raised or pressed down), eyes and mouth as expressions, and adds how fast the
+hands and arms move. On top of that it uses more of what MediaPipe reports:
+
+* **Hand depth.** MediaPipe gives every hand point a z (its depth relative to the wrist), which earlier inputs threw
+  away. From it come which way the palm faces and the fingers point, how much each finger joint bends, how spread the
+  fingers are and how close the thumb is to each fingertip: palm in and palm out, or a bent and a straight finger
+  seen end on, look the same in x/y.
+* **Hands meeting.** Where the dominant hand is relative to the other palm, for signs like MORE, HELP or SHOE.
+* **Camera shape.** MediaPipe's x is a fraction of the frame's width and y of its height, so the same signer is
+  measured twice as tall on a portrait phone as on a landscape webcam, and the training sets mix both. The frame's
+  shape is estimated from the face (or the shoulders) and undone.
+* **Tracking dropouts.** A hand MediaPipe loses for up to 3 frames during fast movement is filled in between the
+  frames around it, instead of vanishing mid-sign.
+
+Clips extracted before `body-v3` have no hand depth; `extract_sign_clips.py` redoes them when rerun (minutes for
+asl-signs, about as long as the first time for ASL Citizen), and training on them anyway works but learns those clips
+from x/y only. `--input body-v2` or `body-v1` trains the older layouts.
+
+**Early recognition.** A quarter of the training clips (`--prefix`) are cut to their first 45-75%, so the model also
+learns each sign from its beginning; the report adds its top-1 from the first 60% of each test clip. In a call the
+app reads the sign in progress every 250 ms, and when two guesses in a row agree at 85% or more the word shows at once
+(with a ✓) and the sign closes on a 150 ms pause instead of 350 ms; the finished sign is still read in full and that
+reading is the one the agent gets. A sentence ends 0.5 s after a confident sign (0.8 s otherwise), and as soon as the
+hands are lowered: out of the picture, or resting still at its bottom edge.
+
+**Sign locations.** Where a sign is made relative to the face (forehead, eyes, mouth, chin, chest or to the side) is one
+of ASL's parameters. After training, every sign's usual location is measured from its training clips on a grid
+centred on the nose, in shoulder widths. The recognizer then reweights its probabilities by how well the location of
+the sign just made matches each candidate's. How much this counts is picked on the val split, and it stays off (weight
+0) when it does not help; the report shows test top-1 with it as "checked against sign locations". The face's other
+cue, the eyebrows (raised for a yes/no question, lowered for a wh-question), is measured live and passed to the agent.
 
 ### Fingerspelling
 
@@ -139,13 +168,15 @@ backend/.venv/bin/python scripts/train_fingerspelling.py --data ~/Downloads/asl-
 
 ### Train overnight
 
-`scripts/train_overnight.sh` does all of it unattended: it converts asl-signs, trains the sign model on every clip
+`scripts/train_overnight.sh` does all of it unattended: it converts asl-signs (and, with `ASL_CITIZEN=<folder>`,
+re-extracts ASL Citizen clips that lack hand depth), trains the sign model on every clip
 folder and your corrections, exports the agent's sign animations and trains the fingerspelling reader, installing
 each model only if it beats the installed one (the replaced one goes to `previous/`). It waits for downloads still
 in progress and logs to `runs/overnight-<date>.log`. On a Mac, keep it awake with:
 
 ```bash
 caffeinate -i scripts/train_overnight.sh    # ASL_SIGNS=... ASL_FINGERSPELLING=... if the zips are not in ~/Downloads
+                                            # ASL_CITIZEN=~/datasets/ASL_Citizen to refresh data/sign_clips too
 ```
 
 Signs you correct during a conversation (see below) are saved in `backend/data/personal/` and the trainer adds them
@@ -178,7 +209,7 @@ written to `backend/data/models/sign_classifier.joblib` and picked up without a 
 
 ## Talk with the agent (signed conversation)
 
-The **Talk** page (the start page) is a video call with the agent. You sign, pause, and ASL Bridge answers: as a
+The **Talk** page (the start page) is a video call with the agent. You sign, pause, and ASL Conversation Agent answers: as a
 caption and spoken aloud (**Words**), or played back as signs in its own video tile (**ASL**). It uses the same
 camera stream, segmentation and recognizer (the pretrained 250-sign model when installed) as live translation (`WS /api/conversation`), but each utterance goes to a
 conversation agent instead of the sentence composer.
@@ -263,11 +294,16 @@ Put your key in `.env` (never in chat or commits). For OpenRouter:
 ```bash
 ASL_LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=...                       # from https://openrouter.ai/keys
-ASL_OPENROUTER_MODEL=anthropic/claude-opus-5.5   # any model with tool calling
+ASL_OPENROUTER_MODEL=openai/gpt-6-luna   # any model with tool calling
 ```
 
+To use the NYU workshop's model allowance, set `ASL_LLM_PROVIDER=workshop` and put your development token in
+`WORKSHOP_TOKEN=` in `.env` (only there). The app uses the model the workshop selects for your run (read from its
+bootstrap), and gives every model call its own operation ID so a call that times out is looked up rather than paid for
+twice. `scripts/check_agent.py` shows the run, its expiry, usage and selected model before a small test call.
+
 Or Anthropic directly with `ASL_LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. With `auto` (the default) the app
-uses whichever key is present, else the rule planner. The active planner and what data it receives are shown on the About page. If the LLM fails or picks a non-permitted action, the harness falls back to the
+uses whichever key is present (workshop token first), else the rule planner. The active planner and what data it receives are shown on the About page. If the LLM fails or picks a non-permitted action, the harness falls back to the
 rule planner and records why in the trace.
 
 ## Tests

@@ -65,6 +65,7 @@ def test_openrouter_http_error(monkeypatch):
 def test_provider_selection(monkeypatch, settings):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("WORKSHOP_TOKEN", raising=False)
     s = settings.model_copy(update={"llm_provider": "auto"})
     assert P.build_provider(s) is None
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
@@ -72,3 +73,99 @@ def test_provider_selection(monkeypatch, settings):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k2")
     assert isinstance(P.build_provider(s), P.AnthropicProvider)
     assert P.build_provider(s.model_copy(update={"llm_provider": "rule"})) is None
+
+
+_TOOL = [{"name": "reply", "description": "d", "schema": {"type": "object", "properties": {}}}]
+_COMPLETION = {"model": "m-1", "usage": {"prompt_tokens": 3},
+               "choices": [{"message": {"content": "", "tool_calls": [{"function": {"name": "reply", "arguments": json.dumps({"text": "hi"})}}]}}]}
+_BOOT = {"runId": "run-1", "expiresAt": "2999-01-01T00:00:00Z", "usage": {},
+         "inference": {"selection": {"modelId": "m-1", "profileId": "p"}}}
+
+
+class _Resp:
+    def __init__(self, status, data=None):
+        self.status_code, self._data, self.text = status, data, json.dumps(data)
+
+    def json(self):
+        return self._data
+
+
+class _FakeClient:
+    """httpx.Client stand-in: queued answers per (method, path suffix); records every request."""
+
+    def __init__(self, boot=_BOOT, posts=(), ops=()):
+        self.boot, self.posts, self.ops = boot, list(posts), list(ops)
+        self.calls = []
+
+    def get(self, url, headers=None):
+        self.calls.append(("GET", url, headers, None))
+        if url.endswith("/v1/bootstrap"):
+            return _Resp(200, self.boot)
+        return self.ops.pop(0)
+
+    def post(self, url, content=None, headers=None):
+        self.calls.append(("POST", url, headers, content))
+        r = self.posts.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    def posted(self):
+        return [c for c in self.calls if c[0] == "POST"]
+
+
+def _workshop(client):
+    return P.WorkshopProvider("tok", "https://gw/api/development", 5, client=client)
+
+
+def test_workshop_bootstrap_and_operation_ids():
+    fc = _FakeClient(posts=[_Resp(200, _COMPLETION), _Resp(200, _COMPLETION)])
+    prov = _workshop(fc)
+    assert prov.model == "workshop selection"
+    call = prov.choose_tool("s", "u", _TOOL)
+    assert call.name == "reply" and call.arguments == {"text": "hi"} and prov.model == "m-1"
+    prov.choose_tool("s", "u", _TOOL)
+    posts = fc.posted()
+    assert len([c for c in fc.calls if c[1].endswith("/v1/bootstrap")]) == 1
+    ids = {h["X-Workshop-Operation-ID"] for _, _, h, _ in posts}
+    assert len(ids) == 2
+    for _, url, h, body in posts:
+        assert url == "https://gw/api/development/v1/llm/chat/completions"
+        assert h["Authorization"] == "Bearer tok" and h["X-Workshop-Contract-Version"] == "workshop.app.v1"
+        sent = json.loads(body)
+        assert sent["model"] == "m-1" and sent["stream"] is False and sent["tool_choice"] == "auto"
+
+
+def test_workshop_5xx_uses_operation_result():
+    fc = _FakeClient(posts=[_Resp(503, {"error": "busy"})], ops=[_Resp(200, {"status": "done", "response": _COMPLETION})])
+    prov = _workshop(fc)
+    assert prov.choose_tool("s", "u", _TOOL).arguments == {"text": "hi"}
+    posts = fc.posted()
+    assert len(posts) == 1
+    assert fc.calls[-1][1].endswith(f"/v1/llm/operations/{posts[0][2]['X-Workshop-Operation-ID']}")
+
+
+def test_workshop_connection_error_resends_identical_request():
+    fc = _FakeClient(posts=[P.httpx.ConnectError("down"), _Resp(200, _COMPLETION)], ops=[_Resp(404, {})])
+    prov = _workshop(fc)
+    assert prov.choose_tool("s", "u", _TOOL).name == "reply"
+    (_, _, h1, b1), (_, _, h2, b2) = fc.posted()
+    assert h1["X-Workshop-Operation-ID"] == h2["X-Workshop-Operation-ID"] and b1 == b2
+
+
+def test_workshop_missing_selection_raises():
+    fc = _FakeClient(boot={"runId": "r", "inference": {}})
+    prov = _workshop(fc)
+    for expected_bootstraps in (1, 2):  # a cached bootstrap without a selection is refreshed before giving up
+        with pytest.raises(P.ProviderError):
+            prov.choose_tool("s", "u", _TOOL)
+        assert len([c for c in fc.calls if c[1].endswith("/v1/bootstrap")]) == expected_bootstraps
+    assert not fc.posted()
+
+
+def test_build_provider_prefers_workshop(monkeypatch, settings):
+    monkeypatch.setenv("WORKSHOP_TOKEN", "tok")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k2")
+    assert isinstance(P.build_provider(settings.model_copy(update={"llm_provider": "auto"})), P.WorkshopProvider)
+    assert isinstance(P.build_provider(settings.model_copy(update={"llm_provider": "workshop"})), P.WorkshopProvider)
+    assert isinstance(P.build_provider(settings.model_copy(update={"llm_provider": "anthropic"})), P.AnthropicProvider)

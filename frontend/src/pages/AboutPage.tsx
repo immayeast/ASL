@@ -5,10 +5,10 @@ import type { SystemInfo } from '../types/api'
 export function AboutPage({ system }: { system: SystemInfo | null }) {
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <Panel title="About ASL Bridge" id="about-heading">
+      <Panel title="About ASL Conversation Agent" id="about-heading">
         <div className="space-y-3 text-sm leading-relaxed">
           <p>
-            ASL Bridge is a university prototype of an <strong>agentic</strong> interpreter. A local computer-vision pipeline (MediaPipe hand and pose landmarks) feeds a sign recognizer, and
+            ASL Conversation Agent is a university prototype of an <strong>agentic</strong> interpreter. A local computer-vision pipeline (MediaPipe hand and pose landmarks) feeds a sign recognizer, and
             an agent decides, within a small budget, whether to accept a result, gather more evidence, ask the signer, or abstain. Every step is shown in the Agent activity panel.
           </p>
           <p>

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useReducer, useRef } from 'react'
 import type { AgentReply, ConversationMessage, LearnedMessage, ReplyMode, SpellingMessage, UnderstoodWord } from '../types/api'
 import { useLiveTranslation } from './useLiveTranslation'
 
+/** Height / width of the part of the camera a call sends (see cropRect in useLiveTranslation). */
+export const CALL_CROP = 1.7
+
 /** A signed conversation with the agent: the camera stream and sign captions come from
  * useLiveTranslation (on /api/conversation); this hook keeps the conversation itself.
  * The agent never stops to ask what a sign was: it answers its best reading, and the signer can tap
@@ -28,16 +31,19 @@ export interface ConversationState {
   replyMode: ReplyMode
   learn: boolean // save corrected signs as training clips
   agent: string | null
+  agentModel: string | null // e.g. the OpenRouter model answering
   hint: { text: string; at: number } | null // "didn't catch that" under the captions
   learned: (LearnedMessage & { at: number }) | null
   canSpell: boolean // the fingerspelling reader is installed
   spelling: SpellingMessage | null // letters being read right now
+  practiced: (SpellingMessage & { at: number }) | null // the last practice spelling's result
+  practiceSaved: number // practice spellings saved in this call
 }
 
-const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, hint: null, learned: null, canSpell: false, spelling: null }
+const initial: ConversationState = { turns: [], thinking: 0, replyMode: 'words', learn: true, agent: null, agentModel: null, hint: null, learned: null, canSpell: false, spelling: null, practiced: null, practiceSaved: 0 }
 
 type Action =
-  | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; reply_mode?: ReplyMode; learn?: boolean; spell?: boolean }; at: number }
+  | { type: 'message'; msg: ConversationMessage | { type: 'ready'; agent?: string; agent_model?: string | null; reply_mode?: ReplyMode; learn?: boolean; spell?: boolean }; at: number }
   | { type: 'you'; text: string; at: number; how?: 'typed' | 'picked' }
   | { type: 'fix'; utteranceId: number; segmentId: number; english: string | null; label: string | null }
   | { type: 'mode'; mode: ReplyMode }
@@ -77,7 +83,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
   const m = a.msg
   switch (m.type) {
     case 'ready':
-      return { ...s, agent: m.agent ?? null, thinking: 0, canSpell: !!m.spell, spelling: null }
+      return { ...s, agent: m.agent ?? null, agentModel: m.agent_model ?? null, thinking: 0, canSpell: !!m.spell, spelling: null }
     case 'agent_thinking':
       return { ...s, thinking: s.thinking + 1 }
     case 'settings':
@@ -86,14 +92,18 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
       return { ...s, learned: { ...m, at: a.at } }
     case 'spelling': {
       if (m.on) return { ...s, spelling: m }
+      if (m.practice) return { ...s, spelling: null, practiced: { ...m, at: a.at }, practiceSaved: s.practiceSaved + (m.practice_saved ? 1 : 0) }
       // a spelled name or word without a target is your next message; one with a target fixes that word (the
       // agent's re-answer updates the turn)
       const turns = m.text && !m.target ? [...s.turns, { id: nextId(), who: 'you' as const, at: a.at, text: m.text, how: 'spelled' as const }] : s.turns
       return { ...s, spelling: null, turns }
     }
     case 'agent_reply': {
-      const thinking = m.kind === 'greeting' ? s.thinking : Math.max(0, s.thinking - 1)
-      if (m.kind === 'missed') return { ...s, thinking, hint: { text: m.text, at: a.at } }
+      const thinking = Math.max(0, s.thinking - 1) // the greeting too: the agent writes its own opening
+      if (m.kind === 'missed') {
+        const text = m.agent === 'error' && m.fallback_reason ? `${m.text} (${m.fallback_reason})` : m.text
+        return { ...s, thinking, hint: { text, at: a.at } }
+      }
       let turns = [...s.turns]
       if (m.kind !== 'greeting' && m.confidence !== 'typed') {
         // what the agent understood from your signs is your side of the chat; a correction updates that turn
@@ -114,7 +124,7 @@ export function conversationReducer(s: ConversationState, a: Action): Conversati
       }
       turns.push({ id: nextId(), who: 'agent', at: a.at, reply: m })
       turns = turns.slice(-100)
-      return { ...s, turns, thinking, hint: null }
+      return { ...s, turns, thinking, hint: null, agentModel: m.agent_model ?? s.agentModel }
     }
   }
   return s
@@ -135,7 +145,10 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
   }, [])
 
   // 640-pixel frames: hands further from the camera are still found and their fingers resolved
-  const live = useLiveTranslation({ path: '/api/conversation', width: 640, speechMode: 'off', speak, onAnyMessage })
+  // the whole camera frame (the readers correct its shape); ?frame=follow sends a tall box that follows the signer,
+  // the shape of the training videos, instead. Spelling read about as well either way (scripts/check_spelling.py).
+  const crop = new URLSearchParams(window.location.search).get('frame') === 'follow' ? CALL_CROP : undefined
+  const live = useLiveTranslation({ path: '/api/conversation', crop, width: 640, speechMode: 'off', speak, onAnyMessage })
   const { send, clear: clearLive } = live
   const settingsRef = useRef({ mode: conv.replyMode, learn: conv.learn })
   useEffect(() => {
@@ -178,8 +191,9 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
 
   /** Fingerspell a name (no target) or the word of one sign; stop() reads it, cancel drops it. */
   const startSpelling = useCallback(
-    (target?: { utteranceId: number; segmentId: number }) =>
-      send(target ? { type: 'spell', on: true, utterance_id: target.utteranceId, segment_id: target.segmentId } : { type: 'spell', on: true }),
+    (target?: { utteranceId: number; segmentId: number } | null, practice?: string) =>
+      send(target ? { type: 'spell', on: true, utterance_id: target.utteranceId, segment_id: target.segmentId }
+        : practice ? { type: 'spell', on: true, practice } : { type: 'spell', on: true }),
     [send],
   )
   const stopSpelling = useCallback((cancel = false) => send(cancel ? { type: 'spell', on: false, cancel: true } : { type: 'spell', on: false }), [send])

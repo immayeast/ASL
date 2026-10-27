@@ -11,7 +11,12 @@ in palm lengths per second so it does not depend on distance to the camera):
 * it closes when the hands hold still for ``hold_ms`` (a short pause or a held
   handshape), when the hands leave the frame for ``hand_gap_ms``, or after
   ``max_sign_ms`` (so continuous movement still produces captions);
-* an utterance (one sentence) ends after ``utterance_gap_ms`` with no new sign.
+* an utterance (one sentence) ends after ``utterance_gap_ms`` with no new sign, or sooner: after
+  ``rest_ms`` once the hands are lowered (out of view, or resting still at the bottom of the picture), and
+  after ``confident_utterance_gap_ms`` when the last sign was read confidently.
+
+The recognizer can mark the sign in progress as confident (``mark_confident``, from an early guess on its first
+frames); such a sign closes after ``confident_hold_ms`` of stillness instead of ``hold_ms``.
 
 This works for signs separated by a brief pause or hold. Fluent, co-articulated
 signing with no pauses is a much harder research problem; there the
@@ -48,6 +53,12 @@ class SegmenterConfig:
     # Open a sign as soon as a hand comes into view after being out of view this long (a sign usually starts with
     # the hand rising into the picture, before it moves fast enough to pass start_activity). 0 = off.
     hand_entry_gap_ms: float = 0.0
+    # Faster endings. A sign already read confidently mid-sign needs only a short pause to close; after a confident
+    # sign the sentence ends sooner; lowered hands end the sentence almost at once ("I'm done"). 0 = off.
+    confident_hold_ms: float = 0.0
+    confident_utterance_gap_ms: float = 0.0
+    rest_ms: float = 0.0
+    rest_y: float = 0.9  # a still hand whose wrist is below this (fraction of the picture height) is resting
 
 
 @dataclass
@@ -89,6 +100,9 @@ class StreamSegmenter:
         self._utterance_open = False
         self._next_id = 1
         self._seg_id: int | None = None
+        self._confident = False  # the sign in progress was read confidently mid-sign
+        self._last_confident = False  # the last closed sign was
+        self._rest_since: float | None = None
 
     # ------------------------------------------------------------------ activity
     def activity(self, fl: FrameLandmarks, t: float) -> float | None:
@@ -166,10 +180,20 @@ class StreamSegmenter:
                     self._open(events)
             else:
                 self._active_since = None
-            if (self.state == "idle" and self._utterance_open and self._last_sign_end is not None
-                    and t - self._last_sign_end >= c.utterance_gap_ms):
-                self._utterance_open = False
-                events.append(SegmentEvent("utterance_end"))
+            if self.state == "idle" and self._utterance_open and self._last_sign_end is not None:
+                resting = self._resting(frame)
+                if not resting:
+                    self._rest_since = None
+                elif self._rest_since is None:  # hands that already left count from when they left
+                    gone = not frame.landmarks.hands and self._last_hand_t is not None
+                    self._rest_since = self._last_hand_t if gone else t
+                gap = c.utterance_gap_ms
+                if self._last_confident and c.confident_utterance_gap_ms > 0:
+                    gap = min(gap, c.confident_utterance_gap_ms)
+                if c.rest_ms > 0 and self._rest_since is not None and t - self._rest_since >= c.rest_ms:
+                    self._end_utterance(events, "hands_down")
+                elif t - self._last_sign_end >= gap:
+                    self._end_utterance(events, "pause")
             return events
 
         # signing
@@ -182,7 +206,8 @@ class StreamSegmenter:
         elif self._recent_activity(t) < c.hold_activity:
             if self._still_since is None:
                 self._still_since = t
-            if t - self._still_since >= c.hold_ms:
+            hold = c.confident_hold_ms if self._confident and c.confident_hold_ms > 0 else c.hold_ms
+            if t - self._still_since >= hold:
                 self._close(events, "hold")
                 return events
         else:
@@ -193,6 +218,23 @@ class StreamSegmenter:
             self._last_partial_t = t
             events.append(SegmentEvent("progress", self._seg_id, list(self._cur)))
         return events
+
+    def mark_confident(self, segment_id: int) -> None:
+        """The recognizer read the sign in progress confidently from its first frames: close it on a shorter pause."""
+        if self.state == "signing" and segment_id == self._seg_id:
+            self._confident = True
+
+    def _resting(self, frame: StreamFrame) -> bool:
+        """Hands lowered: none in view, or every hand still and low in the picture."""
+        hands = frame.landmarks.hands
+        if not hands:
+            return True
+        return (frame.activity or 0.0) < self.cfg.hold_activity and all(float(h.landmarks[0, 1]) >= self.cfg.rest_y for h in hands)
+
+    def _end_utterance(self, events: list[SegmentEvent], reason: str) -> None:
+        self._utterance_open = False
+        self._rest_since = None
+        events.append(SegmentEvent("utterance_end", reason=reason))
 
     def _recent_activity(self, t: float) -> float:
         """Median activity over the last ``hold_window_ms`` of the current sign: one jittery frame
@@ -206,8 +248,7 @@ class StreamSegmenter:
         if self.state == "signing":
             self._close(events, "flushed")
         if self._utterance_open:
-            self._utterance_open = False
-            events.append(SegmentEvent("utterance_end"))
+            self._end_utterance(events, "flushed")
         return events
 
     # ------------------------------------------------------------------ internals
@@ -218,6 +259,7 @@ class StreamSegmenter:
         self.state = "signing"
         self._still_since = None
         self._active_since = None
+        self._confident = False
         self._seg_id = self.new_id()
         self._last_partial_t = self._cur[-1].t_ms if self._cur else 0.0
         events.append(SegmentEvent("opened", self._seg_id, list(self._cur)))
@@ -241,7 +283,9 @@ class StreamSegmenter:
         self._still_since = None
         self._active_since = None
         self._pre.clear()
+        self._rest_since = None
         if valid:
+            self._last_confident = self._confident
             self._last_sign_end = last_t
             self._utterance_open = True
         elif self._utterance_open:

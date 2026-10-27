@@ -58,7 +58,7 @@ class RulePlanner:
         return Decision(r.action, args, r.why, self.name)
 
 
-SYSTEM_PROMPT = """You are the decision-making controller of ASL Bridge, which recognizes ISOLATED American Sign Language signs
+SYSTEM_PROMPT = """You are the decision-making controller of the ASL Conversation Agent, which recognizes ISOLATED American Sign Language signs
 from a short clip or image and must produce the most defensible interpretation within a small budget.
 
 Each turn you receive a JSON observation: input metadata, quality measurements, recognition attempts

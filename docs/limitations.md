@@ -56,7 +56,7 @@
   signers. They will need tuning with real signing.
 - The LLM sentence can still word things in a way the signer did not mean. The glosses it was built from are always
   shown next to it, and signs it picked from context are flagged.
-- Frames go to the ASL Bridge server (not a third party). On a slow CPU fewer frames per second are processed, which
+- Frames go to the ASL Conversation Agent server (not a third party). On a slow CPU fewer frames per second are processed, which
   lowers accuracy for fast signs.
 
 ## Pretrained sign model

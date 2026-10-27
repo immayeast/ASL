@@ -32,8 +32,8 @@ test('ambiguous demo sign asks the signer, and the answer is used', async ({ pag
 test('unsupported demo sign abstains and the other pages load', async ({ page }) => {
   await interpret(page, 'unsupported_sign')
   await expect(page.getByText('No interpretation').first()).toBeVisible({ timeout: 30_000 })
-  for (const name of ['History', 'Evaluation', 'About']) {
-    await page.getByRole('link', { name, exact: false }).first().click()
+  for (const route of ['history', 'evaluation', 'about']) {
+    await page.goto(`/#/${route}`)
     await expect(page.getByRole('heading').first()).toBeVisible()
   }
 })

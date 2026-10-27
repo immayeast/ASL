@@ -209,13 +209,14 @@ export interface LiveSentence {
 }
 
 export type LiveMessage =
-  | { type: 'ready'; session_id: string; method: string | null; model_version: string | null; signs: string[]; composer: string; notes: string[] }
-  | { type: 'tracking'; t: number; hands: number; state: 'idle' | 'signing'; activity: number; points?: number[][][] }
+  | { type: 'ready'; session_id: string; method: string | null; model_version: string | null; model_input?: string | null; signs: string[]; composer: string; notes: string[] }
+  // points: each hand's 21 [x, y, depth]; pose: upper body [x, y] (MediaPipe pose 0-24); face: outline, brows, eyes, lips
+  | { type: 'tracking'; t: number; hands: number; state: 'idle' | 'signing'; activity: number; points?: number[][][]; pose?: number[][]; face?: number[][] }
   | { type: 'sign_started'; segment_id: number; start_ms: number }
-  | { type: 'partial'; segment_id: number; candidates: LiveCandidate[] }
+  | { type: 'partial'; segment_id: number; candidates: LiveCandidate[]; confident?: boolean }
   | { type: 'sign_discarded'; segment_id: number; reason: string }
   | LiveSign
-  | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean }
+  | { type: 'utterance_end'; utterance_id: number; signs: number; composing: boolean; end_reason?: string | null }
   | LiveSentence
   | { type: 'error'; code: string; message: string; fatal?: boolean }
 
@@ -240,6 +241,8 @@ export interface UnderstoodWord {
 export interface AgentReply {
   type: 'agent_reply'
   utterance_id: number
+  /** the language model that wrote this reply (null for offline replies) */
+  agent_model?: string | null
   /** missed: nothing in the utterance was readable; a hint under the captions, not a turn of the conversation */
   kind: 'greeting' | 'reply' | 'clarify' | 'missed'
   text: string
@@ -263,7 +266,7 @@ export interface AgentReply {
 
 export type ConversationMessage =
   | AgentReply
-  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' }
+  | { type: 'agent_thinking'; utterance_id: number; input: 'signs' | 'text' | 'choice' | 'correction' | 'opening' }
   | { type: 'settings'; reply_mode: ReplyMode; learn?: boolean }
   | LearnedMessage
   | SpellingMessage
@@ -275,6 +278,8 @@ export interface SpellingMessage {
   text: string
   confidence?: number
   target: { utterance_id: number; segment_id: number } | null
+  practice?: string | null // practice: the word being spelled (saved to fit the reader to this signer, not sent on)
+  practice_saved?: number | null // when off: how many practice spellings of that word are saved now
 }
 
 /** Acknowledges a correction: what the word was read as, what the signer said it was, and whether its landmarks

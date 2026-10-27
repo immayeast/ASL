@@ -14,6 +14,16 @@ const HAND_LINKS = [
 const ARM_LINKS = [[1, 2], [1, 3], [3, 5], [2, 4], [4, 6]]
 const CARD_MS = 1500
 const LETTER_MS = 520
+const SLOW = 0.6 // the slower speed: everything takes 1 / 0.6 as long
+const SPEED_KEY = 'asl-sign-speed'
+
+function savedSpeed() {
+  try {
+    return window.localStorage.getItem(SPEED_KEY) === 'slow' ? SLOW : 1
+  } catch {
+    return 1
+  }
+}
 
 const refCache = new Map<string, Promise<SignReference | null>>()
 function loadReference(label: string) {
@@ -27,19 +37,19 @@ function loadReference(label: string) {
   return refCache.get(label)!
 }
 
-function itemMs(item: SignPlanItem) {
-  return item.kind === 'fingerspell' ? item.letters.length * LETTER_MS + 300 : CARD_MS
+function itemMs(item: SignPlanItem, speed: number) {
+  return (item.kind === 'fingerspell' ? item.letters.length * LETTER_MS + 300 : CARD_MS) / speed
 }
 
 /** Draws one reference sign; calls onDone when the recording has played once. */
-function ReferenceAnimation({ reference, onDone }: { reference: SignReference; onDone: () => void }) {
+function ReferenceAnimation({ reference, speed, onDone }: { reference: SignReference; speed: number; onDone: () => void }) {
   const ref = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     const c = ref.current
     const ctx = c?.getContext?.('2d')
     const frames = reference.frames
     if (!c || !ctx || frames.length === 0) {
-      const id = window.setTimeout(onDone, CARD_MS)
+      const id = window.setTimeout(onDone, CARD_MS / speed)
       return () => window.clearTimeout(id)
     }
     // fit every point of the whole recording into the canvas, so the signer does not drift out of view
@@ -49,7 +59,7 @@ function ReferenceAnimation({ reference, onDone }: { reference: SignReference; o
     const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
     let raf = 0
     let t0 = -1
-    const total = (frames.length / (reference.fps || 15)) * 1000
+    const total = (frames.length / (reference.fps || 15)) * 1000 / speed
     const draw = (now: number) => {
       if (t0 < 0) t0 = now
       const w = (c.width = c.clientWidth * devicePixelRatio)
@@ -101,17 +111,17 @@ function ReferenceAnimation({ reference, onDone }: { reference: SignReference; o
     }
     raf = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(raf)
-  }, [reference, onDone])
+  }, [reference, speed, onDone])
   return <canvas ref={ref} aria-hidden="true" className="h-full w-full" />
 }
 
-function Fingerspell({ item, since }: { item: Extract<SignPlanItem, { kind: 'fingerspell' }>; since: number }) {
+function Fingerspell({ item, since, speed }: { item: Extract<SignPlanItem, { kind: 'fingerspell' }>; since: number; speed: number }) {
   const [now, setNow] = useState(since)
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 100)
     return () => window.clearInterval(id)
   }, [])
-  const i = Math.min(item.letters.length - 1, Math.floor((now - since) / LETTER_MS))
+  const i = Math.min(item.letters.length - 1, Math.floor(((now - since) * speed) / LETTER_MS))
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2">
       <span key={i} className="fade-in text-5xl font-semibold tabular-nums sm:text-8xl">{item.letters[i]}</span>
@@ -130,6 +140,16 @@ export function SignPlayer({ items, onFinished }: { items: SignPlanItem[]; onFin
   const [index, setIndex] = useState(0)
   const [since, setSince] = useState(() => Date.now())
   const [reference, setReference] = useState<SignReference | null>(null)
+  const [speed, setSpeed] = useState(savedSpeed)
+  const toggleSpeed = () => {
+    const next = speed === 1 ? SLOW : 1
+    setSpeed(next)
+    try {
+      window.localStorage.setItem(SPEED_KEY, next === 1 ? 'normal' : 'slow')
+    } catch {
+      /* the speed is only remembered where storage works */
+    }
+  }
   const item = items[index] as SignPlanItem | undefined
   const finishedRef = useRef(onFinished)
   useEffect(() => {
@@ -152,29 +172,33 @@ export function SignPlayer({ items, onFinished }: { items: SignPlanItem[]; onFin
       loadReference(item.label).then((r) => {
         if (cancelled) return
         if (r) setReference(r)
-        else window.setTimeout(() => !cancelled && advance(), CARD_MS)
+        else window.setTimeout(() => !cancelled && advance(), CARD_MS / speed)
       })
       return () => {
         cancelled = true
       }
     }
-    const id = window.setTimeout(advance, itemMs(item))
+    const id = window.setTimeout(advance, itemMs(item, speed))
     return () => window.clearTimeout(id)
-  }, [item, items.length, advance])
+  }, [item, items.length, advance, speed])
 
   if (items.length === 0) return null
   const done = !item
   return (
     <div className="flex h-full w-full flex-col">
       <div className="relative min-h-0 flex-1" aria-hidden={done}>
-        {item?.kind === 'sign' && reference && <ReferenceAnimation key={index} reference={reference} onDone={advance} />}
+        {item?.kind === 'sign' && reference && <ReferenceAnimation key={index} reference={reference} speed={speed} onDone={advance} />}
         {item?.kind === 'sign' && !reference && (
           <div key={index} className="fade-in flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             <span className="text-xl font-semibold tracking-wide sm:text-4xl">{item.label.replace(/_/g, '-')}</span>
             {item.hint && <span className="line-clamp-3 hidden max-w-xs text-xs sm:block leading-snug opacity-75">{item.hint}</span>}
           </div>
         )}
-        {item?.kind === 'fingerspell' && <Fingerspell key={index} item={item} since={since} />}
+        {item?.kind === 'fingerspell' && <Fingerspell key={index} item={item} since={since} speed={speed} />}
+        <button type="button" onClick={toggleSpeed} aria-pressed={speed !== 1}
+          className="absolute right-2 top-2 z-10 rounded-full bg-white/10 px-2.5 py-1 text-xs text-white/80 hover:bg-white/25">
+          {speed === 1 ? 'Slower' : 'Slow: on'}
+        </button>
         {done && (
           <div className="flex h-full items-center justify-center">
             <button type="button" onClick={() => { setIndex(0); setSince(Date.now()) }} className="rounded-full bg-white/15 px-4 py-2 text-sm hover:bg-white/25">

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     # corrections the signer makes adjust later guesses, and (when they leave "learn" on) save that sign's landmarks
     # as a training clip in personal_dir for scripts/train_sign_model.py
     learn_from_corrections: bool = True
+    conversation_memory: bool = True  # the agent remembers facts, topics and open threads from call to call
     conversation_max_steps: int = 3  # LLM calls per turn: normally one reply; more only to fix a rejected call
 
     # Agent / harness limits
@@ -65,14 +66,15 @@ class Settings(BaseSettings):
     request_timeout_s: float = 120.0
 
     # LLM planner (optional). "rule" uses the local policy planner only.
-    llm_provider: Literal["auto", "anthropic", "openrouter", "rule"] = "auto"
+    llm_provider: Literal["auto", "workshop", "anthropic", "openrouter", "rule"] = "auto"
     anthropic_model: str = "claude-opus-5-5"
-    openrouter_model: str = "anthropic/claude-opus-5.5"
+    openrouter_model: str = "openai/gpt-6-luna"
     # The conversation agent answers someone waiting on a live call; set these to a faster model for it (for example
     # claude-haiku-5-5 / anthropic/claude-haiku-5.5). Empty = the planner's model above.
     conversation_anthropic_model: str = ""
     conversation_openrouter_model: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    workshop_url: str = "https://nyu-workshop.adityasinghal.com/api/development"
     llm_timeout_s: float = 45.0
 
     # Keys use their conventional names (no ASL_ prefix); read in llm/providers.py.
@@ -95,6 +97,11 @@ class Settings(BaseSettings):
     def sign_refs_dir(self) -> Path:
         """Reference landmark recordings the agent's ASL replies are animated from (scripts/export_sign_refs.py)."""
         return self.data_dir / "sign_refs"
+
+    @property
+    def conversation_memory_path(self) -> Path:
+        """What the conversation agent remembers between calls (facts, topics, open threads); on this computer only."""
+        return self.data_dir / "conversation_memory.json"
 
     @property
     def personal_dir(self) -> Path:

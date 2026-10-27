@@ -8,7 +8,7 @@ from conftest import FakeRecognizer
 from fastapi.testclient import TestClient
 
 from app.agent.composer import UtteranceSign
-from app.agent.conversation import ConversationAgent, InvalidAction, UserInput
+from app.agent.conversation import ConversationAgent, InvalidAction, Turn, UserInput
 from app.agent.signing import SignLibrary, gloss_from_text, plan_signs
 from app.llm.providers import ProviderError, ToolCall
 from app.main import create_app
@@ -62,6 +62,21 @@ def test_sign_library_ignores_bad_files_and_unsafe_labels(tmp_path):
 
 def test_gloss_from_text_keeps_signable_words_in_order(vocab):
     assert gloss_from_text("Hello! Thank you for the water.", vocab) == ["HELLO", "THANK_YOU", "WATER"]
+    # words without a sign are fingerspelled, so the signed reply carries the whole message; "is", "the" are not signed
+    assert gloss_from_text("Hello Kikki, the water is here.", vocab) == ["HELLO", "FS:KIKKI", "WATER"]
+
+
+def test_llm_agent_opens_the_call_itself_and_falls_back_to_the_fixed_greeting(vocab):
+    p = ScriptedProvider(("reply", {"text": "Hi there! How are you today?", "understood": "", "asl_gloss": ["HELLO", "HOW", "YOU"],
+                                    "suggestions": ["Good", "Tired"]}))
+    a = ConversationAgent(vocab, p)
+    g = a.greeting()
+    assert g.kind == "greeting" and g.text == "Hi there! How are you today?" and g.agent == "llm:fake"
+    assert g.suggestions == ["Good", "Tired"] and g.understood is None and "has just started" in p.prompts[0]
+    assert a.memory.turns[-1].text == "Hi there! How are you today?"
+    down = ConversationAgent(vocab, ScriptedProvider(ProviderError("HTTP 500")))
+    g = down.greeting()
+    assert g.text.startswith("Hi! I'm the ASL Conversation Agent") and g.agent == "rule" and "HTTP 500" in g.fallback_reason
 
 
 # ---------------------------------------------------------------- rule agent (no LLM)
@@ -142,6 +157,47 @@ def test_llm_agent_replies_in_one_call_and_remembers(vocab):
     assert ctx["facts_about_signer"] == ["The signer's name is Sam."] and ctx["recent_turns"][-1]["text"].startswith("Hi Sam")
 
 
+def test_llm_agent_builds_up_topics_and_remembers_them_in_the_next_call(vocab, tmp_path):
+    mem = tmp_path / "memory.json"
+    hello = {"understood": "Hello.", "choices": [{"segment_id": 1, "label": "HELLO"}], "asl_gloss": ["HELLO"]}
+    p = ScriptedProvider(
+        ("reply", {**hello, "text": "Hi! Big plans this weekend?", "remember": ["Their name is Kiki."], "topic": "weekend plans",
+                   "topic_summary": "Kiki is going to Boston on Saturday.", "open_threads": ["Ask how the Boston trip went"]}),
+        ("reply", {**hello, "text": "Coffee sounds good.", "topic": "coffee", "topic_summary": "Kiki likes coffee."}),
+        ("reply", {**hello, "text": "Back to Boston: by train?", "topic": "Weekend plans",
+                   "topic_summary": "Boston on Saturday, probably by train.", "open_threads": []}))
+    a = ConversationAgent(vocab, p, memory_path=mem)
+    a.turn(signs_input(HELLO, uid=1))
+    r = a.turn(signs_input(HELLO, uid=2))
+    assert {"tool": "topic", "summary": "coffee"} in r.steps
+    a.turn(signs_input(HELLO, uid=3))
+    ctx = a.memory.context()
+    # going back to a topic picks it up (same entry, now current) and updates what was said about it
+    assert [t["topic"] for t in ctx["earlier_topics"]] == ["coffee"] and ctx["current_topic"]["topic"] == "Weekend plans"
+    assert ctx["current_topic"]["summary"] == "Boston on Saturday, probably by train." and ctx["open_threads"] == []
+    assert "earlier_topics" in p.prompts[-1] and "Kiki likes coffee." in p.prompts[-1]
+
+    # the next call keeps it, but opens as with someone new: earlier calls are recalled only when the signer asks
+    p2 = ScriptedProvider(("reply", {"text": "Hi! How are you?", "understood": ""}),
+                          ("reply", {**hello, "text": "Hi again!"}),
+                          ("reply", {"understood": "Do you remember me?", "choices": [{"segment_id": 7, "label": "REMEMBER"}],
+                                     "text": "Yes, Kiki! How was Boston?", "asl_gloss": ["FS:KIKI"]}),
+                          ("reply", {**hello, "text": "Good."}))
+    b = ConversationAgent(vocab, p2, memory_path=mem)
+    b.greeting()
+    b.turn(signs_input(HELLO, uid=1))
+    assert not any("Kiki" in q or "Boston" in q or "from_earlier_calls" in q for q in p2.prompts)
+    b.turn(signs_input(UtteranceSign(7, "accepted", "REMEMBER", "Remember", 0.9), uid=2))
+    ctx = json.loads(p2.prompts[-1].split("\n")[1])["from_earlier_calls"]
+    assert "Their name is Kiki." in ctx["facts_about_signer"] and "Back to Boston" in json.dumps(ctx["end_of_previous_call"])
+    b.turn(signs_input(HELLO, uid=3))
+    assert "from_earlier_calls" in p2.prompts[-1]  # for the rest of the call
+    b._save()
+    assert "Their name is Kiki." in json.loads(mem.read_text())["facts"]  # what earlier calls left is kept
+    b.forget()
+    assert not mem.exists() and ConversationAgent(vocab, memory_path=mem).memory.context()["facts_about_signer"] == []
+
+
 def test_llm_agent_can_look_up_signs_when_the_vocabulary_is_large(vocab, monkeypatch):
     monkeypatch.setattr("app.agent.conversation.INLINE_VOCAB_LIMIT", 3)
     p = ScriptedProvider(
@@ -219,6 +275,7 @@ def test_conversation_socket_answers_signs_text_and_choices(app):
     with TestClient(app) as c, c.websocket_connect("/api/conversation") as ws:
         ready = ws.receive_json()
         assert ready["type"] == "ready" and ready["mode"] == "conversation" and ready["agent"] == "rule"
+        assert ws.receive_json() == {"type": "agent_thinking", "utterance_id": 0, "input": "opening"}
         hello = ws.receive_json()
         assert hello["type"] == "agent_reply" and hello["kind"] == "greeting" and hello["signs"][0]["label"] == "HELLO"
         for t, fl in stream(["HELLO"], seed=1).frames:
@@ -339,7 +396,7 @@ class FakeSpeller:
     def __init__(self):
         self.frames = []
 
-    def read(self, frames):
+    def read(self, frames, words=None):
         self.frames.append(len(frames))
         return ("sam", 0.8) if len(frames) else ("", 0.0)
 
@@ -350,9 +407,9 @@ def test_conversation_socket_reads_fingerspelling_for_a_name_or_a_word(app):
         app.state.service.fingerspell = speller
         with c.websocket_connect("/api/conversation") as ws:
             assert ws.receive_json()["spell"] is True
-            ws.receive_json()  # greeting
+            receive_until(ws, "agent_reply")  # the agent's opening
             ws.send_text(json.dumps({"type": "spell", "on": True}))
-            assert receive_until(ws, "spelling")[-1] == {"type": "spelling", "on": True, "text": "", "target": None}
+            assert receive_until(ws, "spelling")[-1] == {"type": "spelling", "on": True, "text": "", "target": None, "practice": None}
             for t, fl in stream(["HELLO"], seed=2).frames[:40]:
                 ws.send_text(json.dumps(as_msg(t, fl)))
             ws.send_text(json.dumps({"type": "spell", "on": False}))
@@ -385,3 +442,95 @@ def test_spelling_without_a_model_says_how_to_get_one(app):
         ws.receive_json()
         ws.send_text(json.dumps({"type": "spell", "on": True}))
         assert receive_until(ws, "error")[-1]["code"] == "spell_unavailable"
+
+
+def test_agent_follows_the_signer_and_states_the_models_real_accuracy(vocab):
+    a = ConversationAgent(vocab, accuracy=(0.85, 0.96))
+    assert "right 85% of the time on the first guess and 96% within its top five" in a._system()
+    assert "The signer leads" in a._system() and "two times in three" not in a._system()
+    assert "often only among its other candidates" in ConversationAgent(vocab)._system()
+    m = a.memory
+    m.note_topic("weekend plans", "Boston on Saturday.")
+    m.note_topic("coffee", "Likes coffee.")
+    ctx = m.context()
+    assert ctx["current_topic"]["topic"] == "coffee" and [t["topic"] for t in ctx["earlier_topics"]] == ["weekend plans"]
+    # how the previous call ended is shown only once the signer asks the agent to remember
+    m.earlier, m.earlier_when = [{"who": "signer", "text": "Bye"}], "2026-10-24"
+    assert "from_earlier_calls" not in m.context()
+    from app.agent.conversation import UserInput, asks_to_recall
+    assert asks_to_recall(UserInput(1, "text", text="Do you remember my name?"))
+    assert asks_to_recall(UserInput(1, "text", text="what's my name"))
+    assert not asks_to_recall(UserInput(1, "text", text="My name is Kikki"))
+    m.recall = True
+    assert m.context()["from_earlier_calls"]["end_of_previous_call"]["turns"] == [{"who": "signer", "text": "Bye"}]
+
+
+def test_conversation_socket_reports_an_agent_failure_instead_of_going_silent(app, monkeypatch):
+    from app.services.conversation import ConversationSession
+
+    def broken(self, inp):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ConversationSession, "respond", broken)
+    with TestClient(app) as c, c.websocket_connect("/api/conversation") as ws:
+        receive_until(ws, "agent_reply")  # the greeting
+        ws.send_text(json.dumps({"type": "text", "text": "hello"}))
+        reply = receive_until(ws, "agent_reply")[-1]
+        assert reply["kind"] == "missed" and reply["agent"] == "error" and "boom" in reply["fallback_reason"]
+        ws.send_text(json.dumps({"type": "text", "text": "still there?"}))
+        assert receive_until(ws, "agent_reply")[-1]["agent"] == "error"  # the socket keeps working
+
+
+def test_spelling_ends_by_itself_when_the_hands_are_lowered(app):
+    from app.vision.types import FrameLandmarks
+
+    with TestClient(app) as c:
+        app.state.service.fingerspell = FakeSpeller()
+        with c.websocket_connect("/api/conversation") as ws:
+            receive_until(ws, "agent_reply")
+            ws.send_text(json.dumps({"type": "spell", "on": True}))
+            receive_until(ws, "spelling")
+            frames = stream(["HELLO"], seed=2).frames[:40]
+            for t, fl in frames:
+                ws.send_text(json.dumps(as_msg(t, fl)))
+            end = frames[-1][0]
+            for k in range(1, 12):  # 0.9 s with no hands in view, and no "Done" tap
+                ws.send_text(json.dumps(as_msg(end + 83.0 * k, FrameLandmarks(0, end + 83.0 * k, []))))
+            got = receive_until(ws, "agent_reply")
+            assert any(m["type"] == "spelling" and not m["on"] and m["text"] == "sam" for m in got)
+            assert got[-1]["understood"] == "sam"
+
+
+def test_names_the_signer_spells_are_kept_for_the_reader(app):
+    with TestClient(app) as c:
+        assert c.get("/api/spelling/words").json() == {"words": []}
+        assert c.put("/api/spelling/words", json={"words": ["Kikki", "kikki", "Boston"]}).json() == {"words": ["kikki", "boston"]}
+        assert c.get("/api/spelling/words").json() == {"words": ["kikki", "boston"]}
+        assert c.put("/api/spelling/words", json={"words": "kikki"}).status_code == 422
+
+
+def test_practice_spellings_are_saved_with_their_word_and_not_sent_to_the_agent(app):
+    from app.vision.types import FrameLandmarks
+
+    with TestClient(app) as c:
+        app.state.service.fingerspell = FakeSpeller()
+        with c.websocket_connect("/api/conversation") as ws:
+            receive_until(ws, "agent_reply")
+            ws.send_text(json.dumps({"type": "spell", "on": True, "practice": "Kikki!"}))
+            assert receive_until(ws, "spelling")[-1]["practice"] == "kikki"
+            frames = stream(["HELLO"], seed=2).frames[:40]
+            for t, fl in frames:
+                ws.send_text(json.dumps(as_msg(t, fl)))
+            end = frames[-1][0]
+            for k in range(1, 12):  # hands lowered ends it, as in a call
+                ws.send_text(json.dumps(as_msg(end + 83.0 * k, FrameLandmarks(0, end + 83.0 * k, []))))
+            got = []
+            while not any(m["type"] == "spelling" and not m["on"] for m in got):
+                got += receive_until(ws, "spelling")
+            done = next(m for m in got if m["type"] == "spelling" and not m["on"])
+            assert done["practice"] == "kikki" and done["practice_saved"] == 1 and done["text"] == "sam"
+            ws.send_text(json.dumps({"type": "spell", "on": True, "practice": "x"}))
+            assert receive_until(ws, "error")[-1]["code"] == "bad_message"
+            assert not any(m["type"] == "agent_thinking" for m in got)
+        saved = list((app.state.service.settings.data_dir / "spelling_practice").glob("kikki__*.npy"))
+        assert len(saved) == 1

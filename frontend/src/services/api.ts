@@ -15,7 +15,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, init)
   } catch {
-    throw new ApiError(0, 'network', 'Cannot reach the ASL Bridge server. Is the backend running?')
+    throw new ApiError(0, 'network', 'Cannot reach the ASL Conversation Agent server. Is the backend running?')
   }
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))
@@ -34,6 +34,10 @@ const json = (body: unknown): RequestInit => ({
 })
 
 export const api = {
+  forgetConversations: () => request<void>('/api/conversation/memory', { method: 'DELETE' }),
+  spelledWords: () => request<{ words: string[] }>('/api/spelling/words'),
+  setSpelledWords: (words: string[]) =>
+    request<{ words: string[] }>('/api/spelling/words', { ...json({ words }), method: 'PUT' }),
   system: () => request<SystemInfo>('/api/system'),
   createSession: (retain_media: boolean, demo_scenario?: string | null) =>
     request<Session>('/api/sessions', json({ retain_media, demo_scenario: demo_scenario || null })),

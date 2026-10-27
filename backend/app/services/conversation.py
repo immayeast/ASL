@@ -7,23 +7,36 @@ and turns each reply's ASL gloss into a sign plan the page can play.
 """
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from collections import defaultdict
 
 import numpy as np
 
 from ..agent.conversation import AgentReply, ConversationAgent, InvalidAction, UserInput
 from ..agent.signing import SignLibrary, normalize, plan_signs
-from ..vision.fingerspell import FingerspellReader
+from ..vision.fingerspell import FingerspellReader, SpelledWords
 from .learning import PersonalLearning
-from .live import LiveInputError, LiveOutput, LiveTranslator
+from .live import SPELL_REST_MS, LiveInputError, LiveOutput, LiveTranslator
+
+log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 500
 
 
+def practice_word(word) -> str | None:
+    """A word to practise spelling, as the reader writes it (lower case letters, spaces, ' and -), or None."""
+    if not isinstance(word, str):
+        return None
+    w = " ".join("".join(c for c in word.lower() if c.isalpha() or c in " '-").split())
+    return w if 2 <= len(w) <= 30 else None
+
+
 class ConversationSession:
     def __init__(self, translator: LiveTranslator, agent: ConversationAgent, library: SignLibrary,
-                 learning: PersonalLearning | None = None, speller: FingerspellReader | None = None):
+                 learning: PersonalLearning | None = None, speller: FingerspellReader | None = None,
+                 spelled_words: SpelledWords | None = None):
         self.tr = translator
         self.agent = agent
         self.library = library
@@ -33,7 +46,9 @@ class ConversationSession:
         self._unrecognized: dict[int, int] = defaultdict(int)
         self._typed_id = 0
         self.speller = speller
+        self.spelled_words = spelled_words  # names and words the signer spells often; readings snap to them
         self._spell_target: dict | None = None  # the word a spelling replaces: {utterance_id, segment_id}
+        self._practice: str | None = None  # practice: the word being spelled, saved to train the reader on this signer
         self._spell_read = 0  # frames already decoded for the live "spelling" preview
         translator.keep_low_confidence = True
 
@@ -48,14 +63,22 @@ class ConversationSession:
     def ready_message(self) -> dict:
         msg = self.tr.ready_message()
         msg["notes"] = [n.replace("Captions cover", "The agent understands") for n in msg["notes"]]
-        msg.update(mode="conversation", agent=self.agent.name, reply_mode=self.agent.reply_mode,
+        msg.update(mode="conversation", agent=self.agent.name, agent_model=self._model(),
+                   reply_mode=self.agent.reply_mode,
                    sign_references=len(self.library.labels()), learn=self.learn,
                    learning=self.learning.stats() if self.learning else None,
                    spell=bool(self.speller and self.speller.available))
         return msg
 
+    def _model(self) -> str | None:
+        """The language model's name, once it is known (the workshop's comes with its first answer)."""
+        model = getattr(self.agent.provider, "model", None)
+        return None if model in (None, "", "workshop selection") else model
+
     def reply_message(self, reply: AgentReply) -> dict:
-        return {"type": "agent_reply", **reply.as_dict(), "signs": plan_signs(reply.gloss, self.agent.vocab, self.library)}
+        model = self._model() if reply.agent.startswith("llm:") else None  # the model that wrote this reply
+        return {"type": "agent_reply", **reply.as_dict(), "agent_model": model,
+                "signs": plan_signs(reply.gloss, self.agent.vocab, self.library)}
 
     def greeting(self) -> dict:
         with self._lock:
@@ -157,7 +180,9 @@ class ConversationSession:
     def spell(self, msg: dict) -> tuple[list[dict], UserInput | None]:
         """{"type": "spell", "on": true, "utterance_id"?, "segment_id"?} starts reading fingerspelled letters (for a
         name, or to replace one word of an earlier utterance); {"type": "spell", "on": false} reads what was spelled
-        and sends it on, {"type": "spell", "cancel": true} drops it. Returns messages for the page and the turn to run."""
+        and sends it on, {"type": "spell", "cancel": true} drops it. With "practice": "<word>" the signer is spelling
+        that word to train the reader: it is saved with its word and not sent to the agent.
+        Returns messages for the page and the turn to run."""
         if msg.get("on"):
             if not (self.speller and self.speller.available):
                 raise LiveInputError("spell_unavailable", "Fingerspelling needs its model: run scripts/train_fingerspelling.py.")
@@ -167,14 +192,24 @@ class ConversationSession:
                     target = {"utterance_id": int(msg["utterance_id"]), "segment_id": int(msg["segment_id"])}
                 except (TypeError, ValueError):
                     raise LiveInputError("bad_message", "'utterance_id' and 'segment_id' must be numbers.") from None
-            self.tr.spelling, self._spell_target, self._spell_read = [], target, 0
-            return [{"type": "spelling", "on": True, "text": "", "target": target}], None
-        frames, target = self.tr.spelling, self._spell_target
-        self.tr.spelling, self._spell_target = None, None
+            practice = practice_word(msg.get("practice"))
+            if msg.get("practice") is not None and not practice:
+                raise LiveInputError("bad_message", "'practice' must be a word of 2-30 letters.")
+            self.tr.spelling, self._spell_target, self._spell_read, self._practice = [], target, 0, practice
+            self.tr.spell_hand_t = None
+            return [{"type": "spelling", "on": True, "text": "", "target": target, "practice": practice}], None
+        frames, target, practice = self.tr.spelling, self._spell_target, self._practice
+        self.tr.spelling, self._spell_target, self._practice = None, None, None
         if frames is None:
             return [], None
-        text, conf = self.speller.read(np.stack(frames)) if frames and not msg.get("cancel") else ("", 0.0)
+        text, conf = self.speller.read(np.stack(frames), self._known()) if frames and not msg.get("cancel") else ("", 0.0)
         word = " ".join(text.split())
+        if practice:
+            saved = self._keep_practice(np.stack(frames), practice) if frames and not msg.get("cancel") else None
+            return [{"type": "spelling", "on": False, "text": word, "confidence": round(conf, 3), "target": None,
+                     "practice": practice, "practice_saved": saved}], None
+        if frames and not msg.get("cancel"):
+            self._keep_attempt(np.stack(frames), word)
         done = {"type": "spelling", "on": False, "text": word, "confidence": round(conf, 3), "target": target}
         if not word:
             return [done], None
@@ -183,13 +218,51 @@ class ConversationSession:
             return [done, ack], inp
         return [done], self.text_input({"text": word}, how="spelled")
 
+    def _known(self) -> list[str]:
+        return self.spelled_words.list() if self.spelled_words is not None else []
+
+    def _keep_practice(self, frames: np.ndarray, word: str, keep: int = 2000) -> int | None:
+        """A practice spelling as landmarks (never video) in <data_dir>/spelling_practice/<word>__<time>.npy, for
+        scripts/train_fingerspelling.py --personal. Returns how many recordings of this word there are now."""
+        if len(frames) < 6:  # too short to hold a word
+            return None
+        try:
+            d = self.tr.settings.data_dir / "spelling_practice"
+            d.mkdir(parents=True, exist_ok=True)
+            np.save(d / f"{word}__{time.strftime('%Y%m%d-%H%M%S')}-{int(time.time() * 1000) % 1000:03d}.npy", frames.astype(np.float16))
+            for old in sorted(d.glob("*.npy"), key=lambda p: p.stat().st_mtime)[:-keep]:
+                old.unlink()
+            return len(list(d.glob(f"{word}__*.npy")))
+        except OSError as e:
+            log.warning("could not keep the practice spelling: %s", e)
+            return None
+
+    def _keep_attempt(self, frames: np.ndarray, word: str, keep: int = 10) -> None:
+        """The last few spellings as landmarks (hand, body and face points; never video), in
+        <data_dir>/spelling_attempts/, so a reading that went wrong can be looked into."""
+        try:
+            d = self.tr.settings.data_dir / "spelling_attempts"
+            d.mkdir(parents=True, exist_ok=True)
+            name = time.strftime("%Y%m%d-%H%M%S") + "-" + ("".join(c for c in word if c.isalnum())[:20] or "nothing")
+            np.save(d / f"{name}.npy", frames.astype(np.float16))
+            for old in sorted(d.glob("*.npy"))[:-keep]:
+                old.unlink()
+        except OSError as e:  # a full disk must not break the call
+            log.warning("could not keep the spelling attempt: %s", e)
+
+    def spelling_ended(self) -> bool:
+        """Whether the signer finished spelling by lowering their hands (then the word is read without a tap)."""
+        if self.tr.spelling is None or self.tr.spell_hand_t is None or len(self.tr.spelling) < 6:
+            return False
+        return self.tr._last_t - self.tr.spell_hand_t >= SPELL_REST_MS
+
     def spelling_preview(self) -> dict | None:
         """What has been spelled so far, every few frames while spelling."""
         frames = self.tr.spelling
         if frames is None or not self.speller or len(frames) - self._spell_read < 4:
             return None
         self._spell_read = len(frames)
-        text, conf = self.speller.read(np.stack(frames))
+        text, conf = self.speller.read(np.stack(frames), self._known())
         return {"type": "spelling", "on": True, "text": " ".join(text.split()), "confidence": round(conf, 3),
                 "target": self._spell_target}
 

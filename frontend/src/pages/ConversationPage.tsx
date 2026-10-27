@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FloatingWords, HandOverlay, RoundButton } from '../components/call'
+import { FloatingWords, HandOverlay, LiveGuesses, RoundButton, TrackingStatus } from '../components/call'
 import { SignPlayer } from '../components/SignPlayer'
 import { Button } from '../components/ui'
 import { useConversation, type ChatTurn } from '../hooks/useConversation'
 import { useNow } from '../hooks/useNow'
 import { useSpeech } from '../hooks/useSpeech'
-import { elapsed, pct } from '../lib/format'
+import { elapsed } from '../lib/format'
+import { api } from '../services/api'
 import type { AgentReply, ReplyMode, UnderstoodWord } from '../types/api'
 
 const CAPTION_MS = 12_000 // how long the latest exchange stays on screen
@@ -183,8 +184,11 @@ function ModeSwitch({ value, onChange, dark = false }: { value: ReplyMode; onCha
 /** The agent's side of the call: its avatar, or its reply played as signs. */
 function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | null; mode: ReplyMode; thinking: boolean; speaking: boolean }) {
   const signing = mode === 'asl' && reply && reply.signs.length > 0 && !thinking
+  // signing back is the agent's main way of answering, so it gets a large share of the screen; in words mode the
+  // reply is the big caption and the tile is just a small sign of who is on the call
+  const size = mode === 'asl' ? 'h-[42vh] w-[min(46vw,24rem)] sm:h-[60vh] sm:w-[min(40vw,30rem)]' : 'h-32 w-28 sm:h-44 sm:w-40'
   return (
-    <section aria-label="ASL Bridge" className="absolute right-3 top-16 flex h-48 w-36 flex-col overflow-hidden rounded-3xl bg-stone-900/85 shadow-2xl ring-1 ring-white/10 backdrop-blur-md sm:right-6 sm:top-20 sm:h-80 sm:w-64">
+    <section aria-label="ASL Conversation Agent" className={`absolute right-3 top-14 flex flex-col overflow-hidden rounded-3xl bg-stone-900/85 shadow-2xl ring-1 ring-white/10 backdrop-blur-md sm:right-6 sm:top-16 ${size}`}>
       <div className="relative min-h-0 flex-1">
         {signing ? (
           <SignPlayer key={`${reply.utterance_id}-${reply.text}`} items={reply.signs} />
@@ -196,21 +200,92 @@ function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | nu
                 🤟
               </div>
             </div>
-            <p className="text-xs opacity-75" aria-live="polite">{thinking ? 'Thinking…' : speaking ? 'Speaking…' : 'Watching you sign'}</p>
+            <p className="text-xs opacity-75" aria-live="polite">{thinking ? 'Thinking…' : speaking ? 'Speaking aloud…' : 'Watching you sign'}</p>
           </div>
         )}
       </div>
-      <p className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-xs">
-        <span className="font-semibold">ASL Bridge</span>
-        <span className="hidden opacity-60 sm:inline">{mode === 'asl' ? 'replies in ASL' : 'replies in words'}</span>
+      <p className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-1.5 text-[11px] opacity-70">
+        <span className="truncate font-semibold">ASL Conversation Agent</span>
+        <span className="hidden sm:inline">{mode === 'asl' ? 'signs back' : 'replies in words'}</span>
       </p>
     </section>
   )
 }
 
+const PRACTICE_GOAL = 20 // practice spellings worth a fine-tune (scripts/train_fingerspelling.py --personal)
+
+/** Practice: the agent waits while you spell words you chose, one after another; each spelling is saved with its
+ * word so the reader can be fine-tuned on your hand overnight. */
+function PracticePanel({ words, word, saved, last, onWords, onSkip, onClose }: {
+  words: string[]; word: string | null; saved: number; last: { text: string; practice?: string | null; practice_saved?: number | null } | null
+  onWords: (w: string[]) => void; onSkip: () => void; onClose: () => void
+}) {
+  const [draft, setDraft] = useState(words.join(', '))
+  if (!word)
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); onWords(draft.split(/[,\n]/).map((w) => w.trim()).filter((w) => w.length >= 2)) }}
+        className="flex w-[min(92vw,30rem)] flex-wrap items-center justify-center gap-2 rounded-3xl bg-black/70 px-5 py-4 backdrop-blur-md">
+        <label htmlFor="practice-words" className="w-full text-center text-sm opacity-80">Words to practise spelling (your name, places, words it misreads)</label>
+        <input id="practice-words" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="kikki, boston, coffee"
+          className="min-w-0 flex-1 rounded-full bg-white/90 px-4 py-2 text-ink" />
+        <button type="submit" className="rounded-full bg-teal-400 px-4 py-2 font-semibold text-black hover:bg-teal-300">Start</button>
+        <button type="button" onClick={onClose} className="rounded-full bg-white/20 px-4 py-2 hover:bg-white/30">Close</button>
+      </form>
+    )
+  return (
+    <div role="status" className="flex w-[min(92vw,30rem)] flex-col items-center gap-2 rounded-3xl bg-black/70 px-5 py-4 text-center backdrop-blur-md">
+      <span className="text-sm opacity-80">Practice: spell</span>
+      <span className="font-mono text-5xl font-semibold tracking-[0.15em] sm:text-6xl">{word.toUpperCase()}</span>
+      <span className="text-sm opacity-80">
+        {saved} of {PRACTICE_GOAL} saved
+        {last && last.practice && <> · last one read as “{last.text || '…'}”{last.practice_saved ? '' : ' (too short, not saved)'}</>}
+      </span>
+      {saved >= PRACTICE_GOAL && (
+        <span className="text-sm text-teal-300">Enough to fit the reader to your hand: run train_fingerspelling.py --personal tonight.</span>
+      )}
+      <div className="flex gap-2">
+        <button type="button" onClick={onSkip} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Next word</button>
+        <button type="button" onClick={onClose} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Stop practice</button>
+      </div>
+    </div>
+  )
+}
+
+/** Names and words the signer spells often. A fingerspelled reading close to one of them becomes that word, which
+ * catches a dropped double letter ("kiki" for "kikki") or a rushed letter. */
+function SpelledWordsField() {
+  const [text, setText] = useState('')
+  const [saved, setSaved] = useState<'idle' | 'saved' | 'failed'>('idle')
+  useEffect(() => {
+    api.spelledWords().then((r) => setText(r.words.join(', ')), () => undefined)
+  }, [])
+  const save = (e: FormEvent) => {
+    e.preventDefault()
+    api.setSpelledWords(text.split(/[,\n]/)).then(
+      (r) => {
+        setText(r.words.join(', '))
+        setSaved('saved')
+      },
+      () => setSaved('failed'),
+    )
+  }
+  return (
+    <form onSubmit={save} className="flex w-full max-w-md flex-wrap items-center justify-center gap-2 text-sm text-muted">
+      <label htmlFor="spelled-words">Names you fingerspell</label>
+      <input id="spelled-words" value={text} placeholder="your name, a street, a pet" onChange={(e) => { setText(e.target.value); setSaved('idle') }}
+        className="min-w-0 flex-1 rounded-full border border-line px-3 py-1.5 text-ink" />
+      <button type="submit" className="rounded-full border border-line px-3 py-1.5 hover:text-ink">
+        {saved === 'saved' ? 'Saved' : saved === 'failed' ? 'Try again' : 'Save'}
+      </button>
+    </form>
+  )
+}
+
 export function ConversationPage() {
   const speech = useSpeech()
-  const [voice, setVoice] = useState(true)
+  const [voice, setVoice] = useState(false) // captions and signs come first; speech is for hearing people nearby
+  const [forgot, setForgot] = useState<'idle' | 'done' | 'failed'>('idle')
+  const forget = () => api.forgetConversations().then(() => setForgot('done'), () => setForgot('failed'))
   const [showChat, setShowChat] = useState(false)
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
@@ -247,13 +322,53 @@ export function ConversationPage() {
       }
     }
   }
-  const top = state.partial?.candidates[0]
   const thinking = conv.thinking > 0
   const spelling = conv.spelling
   const spellFix = () => {
     if (fixing && c.startSpelling(fixing)) setFixing(null)
   }
-  const toggleSpell = () => (spelling ? c.stopSpelling() : c.startSpelling())
+  const toggleSpell = () => {
+    if (spelling) return c.stopSpelling()
+    setPractice(null) // spelling a name ends practice, so the name goes to the agent
+    c.startSpelling()
+  }
+  // practice: words to spell in turn; `base` is how many were saved when practice started, `skip` words skipped
+  const [practice, setPractice] = useState<{ words: string[]; base: number; skip: number } | null>(null)
+  const practiceWord = practice?.words.length
+    ? practice.words[(conv.practiceSaved - practice.base + practice.skip) % practice.words.length]
+    : null
+  // practice is its own kind of call, started from the start screen: a normal call never spells for practice
+  const practiceNext = useRef(false)
+  const startCall = (forPractice: boolean) => {
+    practiceNext.current = forPractice
+    setPractice(null)
+    c.start()
+  }
+  const closePractice = () => {
+    setPractice(null)
+    if (spelling?.practice) c.stopSpelling(true)
+  }
+  const endCall = useCallback(() => {
+    setPractice(null)
+    stop()
+  }, [stop])
+  const live = state.status === 'live'
+  const startSpelling = c.startSpelling
+  const practiceSaved = conv.practiceSaved
+  useEffect(() => {
+    if (!live || !practiceNext.current) return
+    practiceNext.current = false
+    api.spelledWords().then(
+      (r) => setPractice({ words: r.words, base: practiceSaved, skip: 0 }),
+      () => setPractice({ words: [], base: practiceSaved, skip: 0 }),
+    )
+  }, [live, practiceSaved])
+  useEffect(() => {
+    // the next practice spelling starts by itself a moment after the last one, so you can keep going hands-free
+    if (!practiceWord || spelling || !live) return
+    const id = window.setTimeout(() => startSpelling(null, practiceWord), 1500)
+    return () => window.clearTimeout(id)
+  }, [practiceWord, spelling, live, startSpelling, conv.practiced?.at])
   const lastAgentRecent = !!lastAgent && recent(agentTurns[agentTurns.length - 1])
 
   useEffect(() => {
@@ -261,7 +376,7 @@ export function ConversationPage() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || typing) return
       if (spelling) stopSpelling(true)
-      else stop()
+      else endCall()
     }
     window.addEventListener('keydown', onKey)
     document.body.style.overflow = 'hidden'
@@ -269,7 +384,7 @@ export function ConversationPage() {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = ''
     }
-  }, [on, stop, typing, spelling, stopSpelling])
+  }, [on, endCall, typing, spelling, stopSpelling])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -289,10 +404,10 @@ export function ConversationPage() {
       <div className="mx-auto max-w-2xl space-y-6 rounded-3xl border border-line bg-white p-6 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-10">
         <div aria-hidden="true" className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-teal-200 to-teal-600 text-3xl">🤟</div>
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold tracking-tight">Talk with ASL Bridge</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Talk with the ASL Conversation Agent</h2>
           <p className="text-sm text-muted">
-            A video call with an agent that understands your signs. Sign, pause, and it answers in words and voice, or signs back. When it is not
-            sure what you signed, it answers its best guess and you can tap any word of your caption to fix it. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
+            A video call with an agent that understands your signs. Sign, then lower your hands, and it answers in large captions or signs back.
+            When it is not sure what you signed, it answers its best guess and you can tap any word of your caption to fix it. Only the supported vocabulary is recognized, and this is not a substitute for a qualified interpreter.
           </p>
         </div>
         {state.error && !on && (
@@ -307,19 +422,34 @@ export function ConversationPage() {
             </span>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={voice && speech.supported} disabled={!speech.supported} onChange={(e) => setVoice(e.target.checked)} />
-              Speak replies aloud
+              Also speak replies aloud (for hearing people nearby)
             </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={conv.learn} onChange={(e) => c.setLearn(e.target.checked)} />
               Learn from my corrections
             </label>
           </div>
-          <Button variant="primary" onClick={c.start} className="!rounded-full !px-7 !py-3 !text-base">
+          <SpelledWordsField />
+          <Button variant="primary" onClick={() => startCall(false)} className="!rounded-full !px-7 !py-3 !text-base">
             Start conversation
           </Button>
+          <button type="button" onClick={() => startCall(true)} className="text-sm text-muted underline hover:text-ink">
+            Practise fingerspelling, so it reads your hand better
+          </button>
+          <p className="text-xs text-muted">
+            The agent keeps what you talked about from call to call, and only brings it up when you ask it to remember ("do you remember me?"). It is kept on this computer and sent to the language model with each turn.{' '}
+            {forgot === 'done' ? (
+              <span role="status">Forgotten.</span>
+            ) : (
+              <button type="button" onClick={forget} className="underline hover:text-ink">
+                {forgot === 'failed' ? 'Could not forget; try again' : 'Forget past conversations'}
+              </button>
+            )}
+          </p>
         </div>
         <p className="text-xs text-muted">
-          Camera frames are processed in memory and never stored. Only recognized sign names and your typed text reach the language model. With learning on,
+          Camera frames are processed in memory and never stored. The language model gets the recognized sign names with their alternatives, whether your eyebrows
+          marked a question, your typed text and what the agent remembers; never video or images. With learning on,
           a sign you correct is saved on this computer as hand, body and face points (not video) to train the model on your signing.
         </p>
       </div>
@@ -334,18 +464,19 @@ export function ConversationPage() {
       {on && (
         <div role="dialog" aria-modal="true" aria-label="Conversation call" className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
           <video ref={videoRef} muted playsInline aria-label="Your camera" className="absolute inset-0 h-full w-full object-cover" style={{ transform: 'scaleX(-1)' }} />
-          <HandOverlay points={state.points} signing={state.signing} video={video} />
+          <HandOverlay points={state.points} pose={state.pose} face={state.face} signing={state.signing} video={video} view={state.view} />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 to-transparent" />
 
-          <div className="absolute left-0 top-0 flex items-center gap-2 p-4 sm:p-6">
-            <div className="flex items-center gap-2 rounded-full bg-black/40 px-3 py-1.5 text-sm font-medium backdrop-blur-md">
+          <div className="absolute left-0 top-0 flex items-start gap-2 p-3 text-xs sm:p-5">
+            <div className="flex items-center gap-2 rounded-full bg-black/20 px-2.5 py-1 opacity-70">
               <span className={`h-2.5 w-2.5 rounded-full ${state.signing ? 'animate-pulse bg-teal-400' : state.hands ? 'bg-white' : 'bg-stone-500'}`} aria-hidden="true" />
               {state.status === 'starting' ? 'Connecting…' : state.signing ? 'Signing…' : state.hands ? 'Watching your hands' : 'No hands in view'}
             </div>
-            <span className="rounded-full bg-black/40 px-3 py-1.5 text-sm tabular-nums backdrop-blur-md" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
+            <span className="rounded-full bg-black/20 px-2.5 py-1 tabular-nums opacity-50" aria-label="Call length">{elapsed(state.startedAt, now)}</span>
+            <TrackingStatus hands={state.hands} pose={!!state.pose} face={!!state.face} model={state.model} agent={conv.agent} agentModel={conv.agentModel} />
             {conv.agent === 'rule' && (
-              <span role="note" title="Add ANTHROPIC_API_KEY or OPENROUTER_API_KEY to backend/.env and restart for a real conversation" className="rounded-full bg-amber-400/90 px-3 py-1.5 text-sm font-medium text-black">
+              <span role="note" title="Set ASL_LLM_PROVIDER with WORKSHOP_TOKEN, OPENROUTER_API_KEY or ANTHROPIC_API_KEY in .env and restart for a real conversation" className="rounded-full bg-amber-400/80 px-2.5 py-1 font-medium text-black">
                 Offline: canned replies, no language model connected
               </span>
             )}
@@ -359,12 +490,8 @@ export function ConversationPage() {
             </p>
           )}
 
-          <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
-            {state.signing && top && (
-              <p className="rounded-full bg-black/40 px-4 py-1 text-base italic backdrop-blur-md">
-                maybe “{top.english}” <span className="opacity-70">{pct(top.score)}</span>
-              </p>
-            )}
+          <div className={`absolute inset-x-0 flex flex-col items-center gap-3 px-4 ${conv.replyMode === 'asl' ? 'sm:pr-[42vw]' : ''} ${typing ? 'bottom-44 sm:bottom-48' : 'bottom-28 sm:bottom-32'}`}>
+            {state.signing && state.partial && <LiveGuesses candidates={state.partial.candidates} confident={state.partial.confident} />}
             <FloatingWords signs={state.signs} now={now} />
             {hint && (
               <p role="status" className="rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">{hint}</p>
@@ -375,7 +502,7 @@ export function ConversationPage() {
               </p>
             )}
             {lastYou && (recent(lastYou) || (fixing && fixing.utteranceId === lastYou.utteranceId)) && (
-              <p className="max-w-[min(92%,40rem)] rounded-2xl bg-black/40 px-4 py-1.5 text-base backdrop-blur-md">
+              <p className="max-w-[min(92%,44rem)] rounded-2xl bg-black/45 px-4 py-2 text-lg backdrop-blur-md sm:text-xl">
                 <span className="opacity-60">You: </span>
                 {lastYou.how === 'signed' ? <Words turn={lastYou} fixing={fixing} onPick={pick} /> : lastYou.text}
                 {lastYou.face && (
@@ -389,29 +516,53 @@ export function ConversationPage() {
               <Readings readings={lastYou.readings} onPick={(i) => c.pickReading(lastYou.utteranceId as number, i)} />
             )}
             {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onSpell={conv.canSpell ? spellFix : undefined} onClose={() => setFixing(null)} />}
+            {practice && !spelling && (
+              <PracticePanel words={practice.words} word={practiceWord} saved={conv.practiceSaved - practice.base} last={conv.practiced}
+                onWords={(w) => w.length && setPractice({ words: w, base: conv.practiceSaved, skip: 0 })}
+                onSkip={() => setPractice((p) => p && { ...p, skip: p.skip + 1 })} onClose={closePractice} />
+            )}
             {spelling && (
-              <div role="status" className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/60 px-4 py-2 backdrop-blur-md">
-                <span className="text-sm opacity-75">{spelling.target ? 'Spell the word' : 'Spelling'}</span>
-                <span className="min-w-[4ch] font-mono text-xl tracking-[0.3em]">{spelling.text.toUpperCase() || '…'}</span>
+              <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-3xl bg-black/65 px-5 py-3 backdrop-blur-md">
+                <span className="w-full text-center text-sm opacity-75">
+                  {spelling.practice ? `Practice: spell ${spelling.practice.toUpperCase()}` : spelling.target ? 'Spell the word' : 'Spelling'}, lower your hand when done
+                </span>
+                <span aria-label={`Letters so far: ${spelling.text.toUpperCase()}`} className="min-w-[3ch] font-mono text-5xl font-semibold tracking-[0.2em] sm:text-7xl">
+                  {spelling.text ? (
+                    <>
+                      {spelling.text.slice(0, -1).toUpperCase()}
+                      <span className="text-teal-300">{spelling.text.slice(-1).toUpperCase()}</span>
+                    </>
+                  ) : '…'}
+                </span>
                 <button type="button" onClick={() => c.stopSpelling()} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">Done</button>
                 <button type="button" onClick={() => c.stopSpelling(true)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Cancel</button>
               </div>
             )}
             {thinking ? (
-              <p className="rounded-2xl bg-black/55 px-5 py-2.5 text-base opacity-80 backdrop-blur-md">
-                ASL Bridge is thinking<span className="animate-pulse">…</span>
+              <p role="status" className="flex items-center gap-3 rounded-3xl bg-black/55 px-6 py-3 text-lg backdrop-blur-md sm:text-xl">
+                <span className="sr-only">The agent is thinking</span>
+                <span aria-hidden="true" className="flex gap-1.5">
+                  {[0, 150, 300].map((d) => <span key={d} className="h-3 w-3 animate-bounce rounded-full bg-teal-300" style={{ animationDelay: `${d}ms` }} />)}
+                </span>
+                <span aria-hidden="true" className="opacity-80">Agent is thinking</span>
               </p>
             ) : (
-              lastAgent && lastAgentRecent && (
-                <p aria-live="polite" className="max-w-[min(92%,48rem)] rounded-2xl bg-white/90 px-6 py-3 text-center text-xl font-medium leading-snug text-ink shadow-xl sm:text-2xl">
-                  {lastAgent.text}
-                </p>
+              lastAgent && (
+                <div aria-live="polite" className="max-w-[min(94%,56rem)] rounded-3xl bg-white/95 px-6 py-4 text-center text-ink shadow-2xl sm:px-8 sm:py-5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Agent</p>
+                  <p className="text-2xl font-semibold leading-snug sm:text-4xl">{lastAgent.text}</p>
+                </div>
               )
             )}
-            {!thinking && !spelling && lastAgentRecent && !!lastAgent?.suggestions?.length && (
+            {!thinking && lastAgentRecent && lastAgent?.fallback_reason && (
+              <p role="status" title={lastAgent.fallback_reason} className="max-w-[min(92%,40rem)] truncate rounded-full bg-amber-400/90 px-4 py-1.5 text-sm font-medium text-black">
+                The language model did not answer, so this is an offline reply: {lastAgent.fallback_reason}
+              </p>
+            )}
+            {!thinking && !spelling && !!lastAgent?.suggestions?.length && (
               <div role="group" aria-label="Quick replies" className="flex flex-wrap justify-center gap-2">
                 {lastAgent.suggestions.map((s) => (
-                  <button key={s} type="button" onClick={() => c.sendText(s, 'picked')} className="rounded-full bg-black/50 px-4 py-1.5 text-sm backdrop-blur-md hover:bg-black/70">
+                  <button key={s} type="button" onClick={() => c.sendText(s, 'picked')} className="rounded-full bg-black/55 px-5 py-2 text-base backdrop-blur-md hover:bg-black/75">
                     {s}
                   </button>
                 ))}
@@ -455,7 +606,7 @@ export function ConversationPage() {
             </RoundButton>
             <RoundButton label="Done signing" onClick={c.endSentence} disabled={state.status !== 'live'}>↵</RoundButton>
             <RoundButton label="Conversation" onClick={() => setShowChat((v) => !v)} pressed={showChat}>☰</RoundButton>
-            <RoundButton label="End call" onClick={stop} tone="end">
+            <RoundButton label="End call" onClick={endCall} tone="end">
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-7 w-7 rotate-[135deg] fill-current">
                 <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" />
               </svg>
