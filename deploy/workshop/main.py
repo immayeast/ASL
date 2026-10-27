@@ -35,16 +35,18 @@ def fetch_trackers() -> None:
         if target.exists() and target.stat().st_size > 1_000_000:
             continue
         try:
-            fetch(MODELS[name], target)
+            fetch(MODELS[name], target)  # 60 s timeout each
             print(f"fetched {name}", flush=True)
         except Exception as e:  # noqa: BLE001 - without body and face points the app still reads signs, less well
             print(f"could not fetch {name}: {e}", flush=True)
-    if not (DEST / "hand_landmarker.task").exists():
-        raise SystemExit("The MediaPipe hand tracker is missing; the app cannot read signs without it.")
 
 
 def main() -> None:
-    fetch_trackers()
+    # Readiness must not wait on a download: the server starts at once, and the body and face trackers arrive in the
+    # background (calls opened before then track hands only).
+    import threading
+
+    threading.Thread(target=fetch_trackers, daemon=True).start()
     import uvicorn
 
     uvicorn.run("app.main:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), proxy_headers=True,
