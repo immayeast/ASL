@@ -51,6 +51,7 @@ MAX_EARLIER_TURNS = 10  # turns of the previous call shown when a new call start
 MAX_REPEAT_ASKS = 2  # missed utterances in a row; after that the hint suggests typing instead
 MAX_ALTERNATIVES = 3  # tap-to-fix options shown under each word
 MAX_UTTERANCES_KEPT = 30  # recent utterances the signer can still correct
+MAX_GLOSS = 24  # signs (and fingerspelled words) in one signed reply
 INLINE_VOCAB_LIMIT = 600  # vocabularies up to this size are listed in the prompt (a few thousand tokens); larger ones rely on lookup_signs
 
 
@@ -376,8 +377,10 @@ Rules for replying:
   replies need no question at all. Prefer offering concrete options in a statement ("I can suggest a cafe or a recipe.").
 - "suggestions": two or three short things the signer might say next (under 6 words each, in their voice, different from each
   other), for example answers to your question. They can tap one instead of signing it.
-- asl_gloss is the same reply in ASL word order (topic first, question words at the end), using ONLY vocabulary labels.
-  Write FS:WORD to fingerspell a name or a word that has no sign. Leave out English-only words (is, the, a, to). Keep it under 10 tokens.
+- asl_gloss is the whole reply in ASL word order (topic first, question words at the end): it is signed back to the signer, so
+  it must carry everything the English reply says. Every content word goes in, as a vocabulary label, or as FS:WORD
+  (fingerspelled) when it has no sign: names, places and any other word without a label. Prefer a word that has a sign over
+  fingerspelling a synonym. Leave out only English-only words (is, are, the, a, an, to, of). At most 24 tokens.
 {reply_mode}
 Vocabulary you can sign: {vocabulary}
 
@@ -714,7 +717,7 @@ class ConversationAgent:
         if not isinstance(gloss, list):
             return []
         out = []
-        for g in gloss[:16]:
+        for g in gloss[:MAX_GLOSS]:
             g = str(g).strip()
             if not g:
                 continue

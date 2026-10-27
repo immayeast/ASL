@@ -147,6 +147,36 @@ def load(cache: Path, rows: list[dict], chars: list[str]) -> list[tuple[np.ndarr
     return out
 
 
+def train_aspect(cache: Path, per_file: int = 50) -> float | None:
+    """Median frame height / width (fingerspell.frame_aspect) of the prepared training recordings, so the app can make
+    its camera's picture look like theirs."""
+    found = []
+    for f in sorted(cache.glob("*.npz")):
+        z = np.load(f)
+        raw, starts = z["raw"], z["starts"]
+        ends = np.append(starts[1:], len(raw))
+        for s, e in list(zip(starts, ends))[:per_file]:
+            a = F.frame_aspect(raw[s:e].astype(np.float32))
+            if a:
+                found.append(a)
+    return round(float(np.median(found)), 4) if found else None
+
+
+def measure_aspect(cache: Path) -> int:
+    """Add train_aspect to the installed model's .json (models trained before it was recorded)."""
+    a = train_aspect(cache)
+    if a is None:
+        raise SystemExit(f"No prepared recordings with shoulders in {cache}")
+    print(f"Training videos: frame height / width about {a:.2f} ({'tall' if a > 1 else 'wide'})")
+    info_path = BACKEND / "assets" / "fingerspell" / F.INFO_FILE
+    if info_path.exists():
+        info = json.loads(info_path.read_text())
+        info["train_aspect"] = a
+        info_path.write_text(json.dumps(info, indent=1))
+        print(f"Added to {info_path}. Restart the backend to use it.")
+    return 0
+
+
 # ------------------------------------------------------------------ step 2: train
 def augment(raw: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Different speeds (about 10-20 frames a second), camera aspect ratios, tilts and positions."""
@@ -294,10 +324,14 @@ def main(argv=None) -> int:
     ap.add_argument("--init", type=Path, help="start from these weights (a best.pt from an earlier run) instead of from scratch")
     ap.add_argument("--from-checkpoint", type=Path,
                     help="no training: export and install the weights in this best.pt (e.g. after a run was interrupted)")
+    ap.add_argument("--measure-aspect", action="store_true",
+                    help="only measure the training videos' camera shape from --cache and add it to the installed model")
     ap.add_argument("--install-if-better", action="store_true",
                     help="install only if its CER is lower than the installed model's (the replaced one goes to previous/)")
     args = ap.parse_args(argv)
 
+    if args.measure_aspect:
+        return measure_aspect(args.cache)
     src = Source(args.data)
     rows = prepare(src, args.cache, args.max_files)
     if args.prepare_only:
@@ -392,7 +426,7 @@ def main(argv=None) -> int:
         got = sess.run(None, {"x": f})[0]
         if np.abs(got - ref).max() > 1e-2:
             raise SystemExit(f"ONNX export disagrees with PyTorch (max difference {np.abs(got - ref).max():.4f}); not installing")
-    info = {"input": F.INPUT, "chars": chars, "version": f"fingerspell-{time.strftime('%Y%m%d-%H%M')}",
+    info = {"input": F.INPUT, "chars": chars, "train_aspect": train_aspect(args.cache), "version": f"fingerspell-{time.strftime('%Y%m%d-%H%M')}",
             "report": {"val_cer": round(best, 4), "train_recordings": len(train), "val_recordings": len(val),
                        "val_signers": len(val_ids), "epochs": epoch, "minutes": round((time.time() - t0) / 60)}}
     (args.out / F.INFO_FILE).write_text(json.dumps(info, indent=1))

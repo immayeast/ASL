@@ -47,3 +47,18 @@ def test_reader_without_a_model_reads_nothing(tmp_path):
     r = F.FingerspellReader(tmp_path)
     assert not r.available
     assert r.read(_spelling(np.random.default_rng(2))) == ("", 0.0)
+
+
+def test_a_wide_webcam_is_made_to_look_like_the_tall_training_videos():
+    rng = np.random.default_rng(1)
+    raw = F.raw_from_holistic(_spelling(rng))
+    # the same person filmed by a camera twice as tall as wide: y spans half as much of the frame
+    tall = raw.copy()
+    tall[..., 1] = (tall[..., 1] - 0.5) * 0.5 + 0.5
+    a_wide, a_tall = F.frame_aspect(raw), F.frame_aspect(tall)
+    assert a_wide and a_tall and np.isclose(a_tall / a_wide, 2.0, rtol=1e-3)
+    assert np.allclose(F.match_aspect(raw, a_tall), tall, atol=1e-5, equal_nan=True)
+    assert F.match_aspect(raw, None) is raw  # models without a recorded training aspect read the frames as they are
+    no_pose = raw.copy()
+    no_pose[:, F.NOSE:] = np.nan
+    assert F.frame_aspect(no_pose) is None and F.match_aspect(no_pose, a_tall) is no_pose

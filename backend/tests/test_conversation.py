@@ -62,6 +62,8 @@ def test_sign_library_ignores_bad_files_and_unsafe_labels(tmp_path):
 
 def test_gloss_from_text_keeps_signable_words_in_order(vocab):
     assert gloss_from_text("Hello! Thank you for the water.", vocab) == ["HELLO", "THANK_YOU", "WATER"]
+    # words without a sign are fingerspelled, so the signed reply carries the whole message; "is", "the" are not signed
+    assert gloss_from_text("Hello Kikki, the water is here.", vocab) == ["HELLO", "FS:KIKKI", "WATER"]
 
 
 def test_llm_agent_opens_the_call_itself_and_falls_back_to_the_fixed_greeting(vocab):

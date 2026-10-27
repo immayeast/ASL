@@ -121,8 +121,15 @@ def plan_signs(gloss: list[str], vocab: dict, library: SignLibrary | None = None
     return items
 
 
+# English words ASL does not sign (articles, the copula, most prepositions and auxiliaries)
+_UNSIGNED = frozenset("""a an the is am are was were be been being to of for at on in by with as and or but so do does did
+it its it's this that these those there here than then very just really can could would should will shall may might must
+has have had i'm you're we're they're let's oh um""".split())
+
+
 def gloss_from_text(text: str, vocab: dict) -> list[str]:
-    """A crude English -> gloss fallback: keep the words that have a sign, in order.
+    """A crude English -> gloss fallback: every word in order, signed when it has a sign and fingerspelled when it
+    is a content word without one (English-only words such as "the" or "is" are left out, as in ASL).
     Used only when the agent gave no gloss (the rule agent and LLM failures)."""
     idx = word_index(vocab)
     out: list[str] = []
@@ -137,5 +144,7 @@ def gloss_from_text(text: str, vocab: dict) -> list[str]:
         lab = idx.get(normalize(words[i]))
         if lab and (not out or out[-1] != lab):
             out.append(lab)
+        elif not lab and words[i].lower() not in _UNSIGNED and len(words[i]) > 1:
+            out.append(FS_PREFIX + words[i].upper().replace("'", ""))
         i += 1
     return out

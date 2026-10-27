@@ -33,6 +33,33 @@ def raw_from_holistic(frames: np.ndarray) -> np.ndarray:
     return np.asarray(frames, np.float32)[:, _HOLISTIC, :2]
 
 
+POSE_ASPECT = 1.85  # a person's shoulder width / nose-to-shoulders height, in pixels (as in app.vision.sign_model)
+
+
+def frame_aspect(raw: np.ndarray) -> float | None:
+    """Estimated frame height / width of a recording, from the shoulders and the nose (None without them).
+
+    Landmark x is a fraction of the frame's width and y of its height, so the same hand is measured differently by a
+    tall phone video and a wide webcam: the reader corrects for that with this (see FingerspellReader.read)."""
+    raw = np.asarray(raw, np.float32)
+    nose, ls, rs = raw[:, NOSE], raw[:, L_SHOULDER], raw[:, R_SHOULDER]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        h = (ls[:, 1] + rs[:, 1]) / 2 - nose[:, 1]
+        r = np.abs(ls[:, 0] - rs[:, 0]) / np.where(h > 1e-3, h, np.nan) / POSE_ASPECT
+    r = r[np.isfinite(r)]
+    return float(np.clip(np.median(r), 0.3, 3.0)) if len(r) >= 2 else None
+
+
+def match_aspect(raw: np.ndarray, target: float | None) -> np.ndarray:
+    """Rescale y so a recording looks as if it came from a camera of the given height / width (the training videos')."""
+    a = frame_aspect(raw) if target else None
+    if not a:
+        return raw
+    raw = np.array(raw, np.float32)
+    raw[..., 1] = (raw[..., 1] - 0.5) * (a / target) + 0.5
+    return raw
+
+
 def _hand_seen(hand: np.ndarray) -> np.ndarray:
     return np.isfinite(hand).all(axis=(1, 2))
 
@@ -118,6 +145,8 @@ class FingerspellReader:
         if self._model is None or len(holistic_frames) < 3:
             return "", 0.0
         sess, meta = self._model
-        x = features(raw_from_holistic(holistic_frames))[None]
+        # the camera's shape made to match the training videos' (train_aspect, measured by the training script)
+        raw = match_aspect(raw_from_holistic(holistic_frames), meta.get("train_aspect"))
+        x = features(raw)[None]
         (logits,) = sess.run(None, {"x": x})
         return greedy_decode(logits[0], meta["chars"])
