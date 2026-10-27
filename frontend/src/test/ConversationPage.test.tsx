@@ -170,7 +170,7 @@ describe('conversation page', () => {
     await user.click(within(within(call).getByRole('group', { name: 'Fix “Bathroom”' })).getByRole('button', { name: 'Spell it' }))
     expect(ws.sentOfType('spell')).toEqual([{ type: 'spell', on: true, utterance_id: 5, segment_id: 9 }])
     ws.push({ type: 'spelling', on: true, text: '', target: { utterance_id: 5, segment_id: 9 } })
-    expect(within(call).getByText('Spell the word')).toBeInTheDocument()
+    expect(within(call).getByText(/^Spell the word/)).toBeInTheDocument()
     await user.click(within(call).getByRole('button', { name: 'Cancel' }))
     expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: false, cancel: true })
     ws.push({ type: 'spelling', on: false, text: '', target: { utterance_id: 5, segment_id: 9 } })
