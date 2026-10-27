@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FloatingWords, HandOverlay, LiveGuesses, RoundButton, TrackingStatus } from '../components/call'
 import { SignPlayer } from '../components/SignPlayer'
 import { Button } from '../components/ui'
-import { useConversation, type ChatTurn } from '../hooks/useConversation'
+import { CALL_CROP, useConversation, type ChatTurn } from '../hooks/useConversation'
 import { useNow } from '../hooks/useNow'
 import { useSpeech } from '../hooks/useSpeech'
 import { elapsed } from '../lib/format'
@@ -350,7 +350,7 @@ export function ConversationPage() {
       {on && (
         <div role="dialog" aria-modal="true" aria-label="Conversation call" className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
           <video ref={videoRef} muted playsInline aria-label="Your camera" className="absolute inset-0 h-full w-full object-cover" style={{ transform: 'scaleX(-1)' }} />
-          <HandOverlay points={state.points} pose={state.pose} face={state.face} signing={state.signing} video={video} />
+          <HandOverlay points={state.points} pose={state.pose} face={state.face} signing={state.signing} video={video} crop={CALL_CROP} />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 to-transparent" />
 

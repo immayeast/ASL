@@ -87,18 +87,32 @@ export interface LiveOptions {
   createSocket?: (url: string) => WebSocket
   /** WebSocket path: /api/live (captions) or /api/conversation (talk with the agent). */
   path?: string
+  /** Send only a centred crop of the camera this tall (height / width), at up to MAX_SEND_HEIGHT pixels high,
+   * instead of the whole frame scaled to `width`. See cropRect. */
+  crop?: number
   /** Called with every message, for callers that handle message types beyond live captions. */
   onAnyMessage?: (msg: { type: string }, at: number) => void
 }
 
 const MAX_IN_FLIGHT = 2
+const MAX_SEND_HEIGHT = 640 // the server reads frames up to 640 pixels on their longer side
+
+/** The part of a vw x vh camera frame that is sent with `crop`: a centred, full-height strip of the given height /
+ * width, as fractions of the frame's width ({x: left edge, w: width}). The models learned from tall phone videos
+ * (fingerspelling: height about 1.7 x width), so a wide webcam is cropped to that shape, which also gives the
+ * hands more pixels: the hand finder shrinks the whole picture it gets to 192 pixels. */
+export function cropRect(vw: number, vh: number, aspect?: number): { x: number; w: number } {
+  if (!aspect || !vw || !vh) return { x: 0, w: 1 }
+  const w = Math.min(1, vh / aspect / vw)
+  return { x: (1 - w) / 2, w }
+}
 
 function liveUrl(path: string) {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
   return `${proto}://${window.location.host}${path}`
 }
 
-export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, createSocket, path = '/api/live', onAnyMessage }: LiveOptions) {
+export function useLiveTranslation({ fps = 12, width = 480, crop, speechMode, speak, createSocket, path = '/api/live', onAnyMessage }: LiveOptions) {
   const [state, dispatch] = useReducer(liveReducer, initialLiveState)
   const videoEl = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -136,10 +150,20 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
       const ws = socketRef.current
       const video = videoEl.current
       if (!ws || ws.readyState !== WebSocket.OPEN || !video || video.readyState < 2 || inFlight.current >= MAX_IN_FLIGHT) return
-      const scale = width / (video.videoWidth || width)
-      canvas.width = width
-      canvas.height = Math.round((video.videoHeight || width * 0.75) * scale)
-      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const vw = video.videoWidth || width
+      const vh = video.videoHeight || width * 0.75
+      if (crop) {
+        const r = cropRect(vw, vh, crop)
+        const scale = Math.min(1, MAX_SEND_HEIGHT / vh)
+        canvas.width = Math.round(r.w * vw * scale)
+        canvas.height = Math.round(vh * scale)
+        canvas.getContext('2d')?.drawImage(video, r.x * vw, 0, r.w * vw, vh, 0, 0, canvas.width, canvas.height)
+      } else {
+        const scale = width / vw
+        canvas.width = width
+        canvas.height = Math.round(vh * scale)
+        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+      }
       const t = performance.now()
       inFlight.current += 1
       canvas.toBlob(
@@ -156,7 +180,7 @@ export function useLiveTranslation({ fps = 12, width = 480, speechMode, speak, c
         0.7,
       )
     },
-    [width],
+    [width, crop],
   )
 
   const onMessage = useCallback((msg: LiveMessage) => {

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useReducer, useRef } from 'react'
 import type { AgentReply, ConversationMessage, LearnedMessage, ReplyMode, SpellingMessage, UnderstoodWord } from '../types/api'
 import { useLiveTranslation } from './useLiveTranslation'
 
+/** Height / width of the part of the camera a call sends (see cropRect in useLiveTranslation). */
+export const CALL_CROP = 1.7
+
 /** A signed conversation with the agent: the camera stream and sign captions come from
  * useLiveTranslation (on /api/conversation); this hook keeps the conversation itself.
  * The agent never stops to ask what a sign was: it answers its best reading, and the signer can tap
@@ -139,7 +142,8 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
   }, [])
 
   // 640-pixel frames: hands further from the camera are still found and their fingers resolved
-  const live = useLiveTranslation({ path: '/api/conversation', width: 640, speechMode: 'off', speak, onAnyMessage })
+  // a tall crop around the signer, the shape of the videos the sign and spelling models learned from
+  const live = useLiveTranslation({ path: '/api/conversation', crop: CALL_CROP, speechMode: 'off', speak, onAnyMessage })
   const { send, clear: clearLive } = live
   const settingsRef = useRef({ mode: conv.replyMode, learn: conv.learn })
   useEffect(() => {
