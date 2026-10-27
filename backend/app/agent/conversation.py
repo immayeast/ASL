@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -117,11 +118,16 @@ class ConversationMemory:
         self.utterances: dict[int, list[UtteranceSign]] = {}  # recent utterances, so a word can be fixed later
         self.corrections: list[str] = []  # "WATER -> COFFEE": what this signer's signs tend to be misread as
         self.readings: dict[int, list[dict]] = {}  # utterance id -> other readings offered: [{understood, labels}]
-        # what lets the conversation build up, kept across calls (see save/load)
+        # what lets the conversation build up in this call
         self.topics: list[dict] = []  # [{topic, summary, when}], oldest first; the last one is the current topic
         self.open_threads: list[str] = []  # things to come back to ("ask how the job interview went")
+        # what earlier calls left (see save/load): shown to the agent only once the signer asks it to remember
+        self.past_facts: list[str] = []
+        self.past_topics: list[dict] = []
+        self.past_threads: list[str] = []
         self.earlier: list[dict] = []  # the end of the previous call: [{who, text}]
         self.earlier_when: str | None = None
+        self.recall = False  # the signer asked about earlier calls ("do you remember me?")
 
     def keep_utterance(self, utterance_id: int, signs: list[UtteranceSign]) -> None:
         self.utterances[utterance_id] = list(signs)
@@ -172,8 +178,13 @@ class ConversationMemory:
             "missed_in_a_row": self.repeat_streak,
             "signer_corrected_before": self.corrections[-10:],
         }
-        if self.earlier and len(self.turns) < 6:  # only while this call is getting started
-            ctx["end_of_previous_call"] = {"when": self.earlier_when, "turns": self.earlier}
+        if self.recall and (self.past_facts or self.past_topics or self.past_threads or self.earlier):
+            ctx["from_earlier_calls"] = {
+                "facts_about_signer": self.past_facts,
+                "topics": [{"topic": t["topic"], "summary": t["summary"], "when": t["when"]} for t in self.past_topics[-12:]],
+                "open_threads": self.past_threads,
+                "end_of_previous_call": {"when": self.earlier_when, "turns": self.earlier},
+            }
         return ctx
 
     # ------------------------------------------------------------------ across calls
@@ -181,7 +192,10 @@ class ConversationMemory:
         """What the next call should know: facts, topics, open threads, corrections and how this call ended."""
         turns = [{"who": "signer" if t.role == "user" else "you", "text": t.text}
                  for t in self.turns if t.kind not in ("unclear", "greeting")][-MAX_EARLIER_TURNS:]
-        data = {"facts": self.facts, "topics": self.topics, "open_threads": self.open_threads,
+        facts = [f for f in self.past_facts if f.lower() not in (x.lower() for x in self.facts)] + self.facts
+        names = {t["topic"].lower() for t in self.topics}
+        topics = [t for t in self.past_topics if t["topic"].lower() not in names] + self.topics
+        data = {"facts": facts[-MAX_FACTS:], "topics": topics[-MAX_TOPICS:], "open_threads": self.open_threads or self.past_threads,
                 "corrections": self.corrections[-20:], "last_call": {"when": time.strftime("%Y-%m-%d %H:%M"), "turns": turns}
                 if turns else {"when": self.earlier_when, "turns": self.earlier}}
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,13 +210,25 @@ class ConversationMemory:
             return
         if not isinstance(data, dict):
             return
-        self.facts = [str(f) for f in data.get("facts") or []][-MAX_FACTS:]
-        self.topics = [t for t in data.get("topics") or [] if isinstance(t, dict) and t.get("topic")][-MAX_TOPICS:]
-        self.set_open_threads(data.get("open_threads") or [])
+        self.past_facts = [str(f) for f in data.get("facts") or []][-MAX_FACTS:]
+        self.past_topics = [t for t in data.get("topics") or [] if isinstance(t, dict) and t.get("topic")][-MAX_TOPICS:]
+        self.past_threads = [" ".join(str(t).split())[:120] for t in data.get("open_threads") or [] if str(t).strip()][:MAX_OPEN_THREADS]
         self.corrections = [str(c) for c in data.get("corrections") or []][-20:]
         last = data.get("last_call") or {}
         self.earlier = [t for t in last.get("turns") or [] if isinstance(t, dict)][-MAX_EARLIER_TURNS:]
         self.earlier_when = last.get("when")
+
+
+_RECALL = re.compile(r"\b(remember|recall|forg[eo]t|last (time|call)|(talked|met|spoke) before|know me|who am i|"
+                     r"what('?s| is) my name)\b", re.I)
+
+
+def asks_to_recall(inp: UserInput) -> bool:
+    """Whether the signer is asking the agent about earlier calls: "do you remember me?", "what's my name?"."""
+    labels = {s.label for s in inp.signs if s.label}
+    said = " ".join([inp.text or ""] + [s.english or s.label or "" for s in inp.signs])
+    return bool(labels & {"REMEMBER", "FORGET"} or {"NAME", "WHAT"} <= labels and labels & {"MY", "ME", "I"}
+                or _RECALL.search(said))
 
 
 def assess(inp: UserInput) -> str:
@@ -322,8 +348,8 @@ class RuleResponder:
 # ---------------------------------------------------------------- LLM agent
 OPENING_PROMPT = """The video call has just started and the signer has not signed anything yet. Open the conversation: greet
 them warmly in one or two short sentences and ask one easy question they can answer with everyday signs. If "Conversation so far"
-shows you have talked before, greet them as someone you know (by name if you know it) and pick something up from last time: an
-open thread or the last topic. Otherwise ask how they are, their name, or what they would like to talk about. Offer 2-3 short
+shows earlier turns of this call, carry on from them. Do not use a name or anything else you were not told in this call: ask how
+they are, their name, or what they would like to talk about. Offer 2-3 short
 suggestions they could tap. Answer by calling the reply tool with an empty "understood" and no choices."""
 
 SYSTEM_PROMPT = """You are the ASL Conversation Agent, a friendly conversation partner for a Deaf person who is signing American Sign Language (ASL) to you on a video call.
@@ -336,17 +362,20 @@ Each turn, work out what the signer most likely meant, using the conversation so
 
 Answer with one reply call: what you understood, your choice for every sign, your reply in English, your reply as an ASL gloss,
 other readings of the utterance if the signs are uncertain, a few things the signer might say next, in "remember" any new
-durable fact about the signer (their name, a preference, what they need), the "topic" of this exchange with a running
+durable fact the signer told you in this call (their name as they spelled it, a preference, what they need), the "topic" of this exchange with a running
 "topic_summary", and your "open_threads". The signer is waiting on a live call, so reply right away.{lookup_note}
 
 Rules for following the conversation (it should feel like talking to a person who listens and remembers):
 - The signer leads. When they bring up something new, go with it completely: answer it, ask about it, and let it become the
   conversation. Do not steer back to an earlier topic, link the new one to an old one, or mention an open thread while the signer
   is talking about something else. Only the latest few turns decide what you talk about.
-- Memory is background, so you never ask for something you already know and can recognise what they refer to: facts_about_signer,
-  current_topic, earlier_topics (with what was said about each, also in earlier calls), open_threads, end_of_previous_call and
-  recent_turns. Bring up something earlier only when the signer refers to it, or when the conversation has clearly run out (they
-  signed something like OK, FINE or NOTHING, or seem unsure what to say), and then at most once.
+- What was said in this call is background, so you never ask for something you were already told and can recognise what they
+  refer to: facts_about_signer, current_topic, earlier_topics, open_threads and recent_turns. Bring up something earlier only when
+  the signer refers to it, or when the conversation has clearly run out (they signed something like OK, FINE or NOTHING), and then
+  at most once.
+- Memories of earlier calls are recalled only when the signer asks for them ("do you remember me?", "what's my name?"); they then
+  appear as from_earlier_calls. Until then treat the signer as someone you have not met: never use a name, place or detail they
+  have not signed, spelled or typed in this call. A name is only ever what they fingerspelled or typed, never a guess.
 - "topic": two to five words for what this exchange is about. When the signer changes subject, give it a new topic. Keep the same
   wording while it continues; when the signer goes back to an earlier topic, reuse its name. "topic_summary": one or two sentences of
   what has been said about this topic so far, including this turn.
@@ -572,6 +601,8 @@ class ConversationAgent:
     def turn(self, inp: UserInput) -> AgentReply:
         t0 = time.perf_counter()
         level = assess(inp)
+        if asks_to_recall(inp):  # from now on in this call the agent sees what earlier calls left
+            self.memory.recall = True
         if inp.kind == "choice" and inp.text == "none of these":
             reply = self._ask_again(inp, "Sorry about that. Could you sign it again, a little slower?")
         elif level == "unclear":

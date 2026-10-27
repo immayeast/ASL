@@ -323,7 +323,7 @@ export function ConversationPage() {
             Start conversation
           </Button>
           <p className="text-xs text-muted">
-            The agent remembers what you talked about from call to call. It is kept on this computer and sent to the language model with each turn.{' '}
+            The agent keeps what you talked about from call to call, and only brings it up when you ask it to remember ("do you remember me?"). It is kept on this computer and sent to the language model with each turn.{' '}
             {forgot === 'done' ? (
               <span role="status">Forgotten.</span>
             ) : (

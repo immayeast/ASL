@@ -177,13 +177,23 @@ def test_llm_agent_builds_up_topics_and_remembers_them_in_the_next_call(vocab, t
     assert ctx["current_topic"]["summary"] == "Boston on Saturday, probably by train." and ctx["open_threads"] == []
     assert "earlier_topics" in p.prompts[-1] and "Kiki likes coffee." in p.prompts[-1]
 
-    # the next call starts knowing the signer, the topics and how the last call ended, and opens with them
-    p2 = ScriptedProvider(("reply", {"text": "Welcome back, Kiki! How was Boston?", "understood": "", "topic": "Weekend plans",
-                                     "open_threads": ["Hear about Boston"]}))
+    # the next call keeps it, but opens as with someone new: earlier calls are recalled only when the signer asks
+    p2 = ScriptedProvider(("reply", {"text": "Hi! How are you?", "understood": ""}),
+                          ("reply", {**hello, "text": "Hi again!"}),
+                          ("reply", {"understood": "Do you remember me?", "choices": [{"segment_id": 7, "label": "REMEMBER"}],
+                                     "text": "Yes, Kiki! How was Boston?", "asl_gloss": ["FS:KIKI"]}),
+                          ("reply", {**hello, "text": "Good."}))
     b = ConversationAgent(vocab, p2, memory_path=mem)
-    assert b.greeting().text == "Welcome back, Kiki! How was Boston?"
-    assert "Their name is Kiki." in p2.prompts[0] and "end_of_previous_call" in p2.prompts[0] and "Back to Boston" in p2.prompts[0]
-    assert b.memory.open_threads == ["Hear about Boston"]
+    b.greeting()
+    b.turn(signs_input(HELLO, uid=1))
+    assert not any("Kiki" in q or "Boston" in q or "from_earlier_calls" in q for q in p2.prompts)
+    b.turn(signs_input(UtteranceSign(7, "accepted", "REMEMBER", "Remember", 0.9), uid=2))
+    ctx = json.loads(p2.prompts[-1].split("\n")[1])["from_earlier_calls"]
+    assert "Their name is Kiki." in ctx["facts_about_signer"] and "Back to Boston" in json.dumps(ctx["end_of_previous_call"])
+    b.turn(signs_input(HELLO, uid=3))
+    assert "from_earlier_calls" in p2.prompts[-1]  # for the rest of the call
+    b._save()
+    assert "Their name is Kiki." in json.loads(mem.read_text())["facts"]  # what earlier calls left is kept
     b.forget()
     assert not mem.exists() and ConversationAgent(vocab, memory_path=mem).memory.context()["facts_about_signer"] == []
 
@@ -444,11 +454,15 @@ def test_agent_follows_the_signer_and_states_the_models_real_accuracy(vocab):
     m.note_topic("coffee", "Likes coffee.")
     ctx = m.context()
     assert ctx["current_topic"]["topic"] == "coffee" and [t["topic"] for t in ctx["earlier_topics"]] == ["weekend plans"]
-    # how the previous call ended only matters while this one is getting started
+    # how the previous call ended is shown only once the signer asks the agent to remember
     m.earlier, m.earlier_when = [{"who": "signer", "text": "Bye"}], "2026-10-24"
-    assert "end_of_previous_call" in m.context()
-    m.turns += [Turn("user", "signs", "Hello")] * 6
-    assert "end_of_previous_call" not in m.context()
+    assert "from_earlier_calls" not in m.context()
+    from app.agent.conversation import UserInput, asks_to_recall
+    assert asks_to_recall(UserInput(1, "text", text="Do you remember my name?"))
+    assert asks_to_recall(UserInput(1, "text", text="what's my name"))
+    assert not asks_to_recall(UserInput(1, "text", text="My name is Kikki"))
+    m.recall = True
+    assert m.context()["from_earlier_calls"]["end_of_previous_call"]["turns"] == [{"who": "signer", "text": "Bye"}]
 
 
 def test_conversation_socket_reports_an_agent_failure_instead_of_going_silent(app, monkeypatch):
