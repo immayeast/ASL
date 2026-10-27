@@ -6,8 +6,8 @@ The app keeps the last 10 spellings as landmarks (no video) in backend/data/spel
 prints how many frames it had, how often a hand was seen and which one, the camera shape against the training
 videos', and what the installed reader makes of it as recorded and as the app reads it now.
 
-To see whether the box that follows the signer helps, spell the same word a few times on the call page as usual
-and a few times with ?frame=whole added to its address (the whole camera frame), then compare the readings and
+To compare the whole camera frame (the default) with a tall box that follows the signer, spell the same word a few
+times as usual and a few times with ?frame=follow added to the call page's address, then compare the readings and
 confidences here. "camera height / width" tells them apart: about 1.7 with the box, about 0.56 for a whole webcam frame.
 """
 from __future__ import annotations
