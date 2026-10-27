@@ -145,12 +145,21 @@ def test_workshop_5xx_uses_operation_result():
     assert fc.calls[-1][1].endswith(f"/v1/llm/operations/{posts[0][2]['X-Workshop-Operation-ID']}")
 
 
-def test_workshop_connection_error_resends_identical_request():
+def test_workshop_connection_error_is_not_resent():
+    """The broker owns retries (each call says X-Workshop-Attempt-Limit: 1): without a stored result, give up."""
     fc = _FakeClient(posts=[P.httpx.ConnectError("down"), _Resp(200, _COMPLETION)], ops=[_Resp(404, {})])
     prov = _workshop(fc)
-    assert prov.choose_tool("s", "u", _TOOL).name == "reply"
-    (_, _, h1, b1), (_, _, h2, b2) = fc.posted()
-    assert h1["X-Workshop-Operation-ID"] == h2["X-Workshop-Operation-ID"] and b1 == b2
+    with pytest.raises(P.ProviderError):
+        prov.choose_tool("s", "u", _TOOL)
+    ((_, _, h, _),) = fc.posted()
+    assert h["X-Workshop-Attempt-Limit"] == "1"
+
+
+def test_build_provider_uses_the_hosted_run_token(monkeypatch, settings):
+    monkeypatch.setenv("WORKSHOP_RUN_TOKEN", "run")
+    monkeypatch.setenv("WORKSHOP_BROKER_URL", "http://broker.internal/api")
+    prov = P.build_provider(settings.model_copy(update={"llm_provider": "auto"}))
+    assert isinstance(prov, P.WorkshopProvider) and prov.base_url == "http://broker.internal/api" and prov._token == "run"
 
 
 def test_workshop_missing_selection_raises():

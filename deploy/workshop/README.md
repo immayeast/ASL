@@ -19,7 +19,7 @@ interpreter.
 ## Run
 
     uv sync
-    uv run main.py          # http://localhost:8000 (or $PORT)
+    uv run --locked --env-file .env python main.py   # http://localhost:8080 (or $PORT)
 
-`WORKSHOP_TOKEN` (a development token) goes in `.env` for a local run; see `.env.example`. MediaPipe's hand tracker
+For a local run, copy `.env.example` to `.env` and paste a development token from Account → Local development token. MediaPipe's hand tracker
 (Apache-2.0, Google) is included; its body and face trackers are downloaded on first start. Use Chrome or Safari and allow the camera.

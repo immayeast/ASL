@@ -225,7 +225,9 @@ class WorkshopProvider(LLMProvider):
             "tool_choice": "auto",
         }).encode()  # serialized once: a retry sends identical bytes
         op_id = str(uuid.uuid4())
-        headers = self._headers(**{"Content-Type": "application/json", "X-Workshop-Operation-ID": op_id})
+        profile = (((self.bootstrap or {}).get("inference") or {}).get("selection") or {}).get("profileId")
+        headers = self._headers(**{"Content-Type": "application/json", "X-Workshop-Operation-ID": op_id,
+                                   "X-Workshop-Attempt-Limit": "1", **({"X-Workshop-Expected-Profile": profile} if profile else {})})
         url = f"{self.base_url}/v1/llm/chat/completions"
 
         def send() -> tuple[httpx.Response | None, str]:
@@ -242,9 +244,7 @@ class WorkshopProvider(LLMProvider):
             stored = self._lookup(op_id)
             if stored is not None:
                 return _tool_call(stored, model)
-            r, err = send()
-            if r is None:
-                raise ProviderError(err)
+            raise ProviderError(err)  # the broker owns retries
         if r.status_code != 200:
             raise ProviderError(f"workshop HTTP {r.status_code}: {r.text[:300]}")
         return _tool_call(r.json(), model)
@@ -259,11 +259,15 @@ def build_provider(settings: Settings, conversation: bool = False) -> LLMProvide
     choice = settings.llm_provider
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    workshop_token = os.environ.get("WORKSHOP_TOKEN", "").strip()
+    # hosted on the workshop platform: WORKSHOP_RUN_TOKEN + WORKSHOP_BROKER_URL; local: a development token and gateway
+    workshop_token = next((os.environ[k].strip() for k in ("WORKSHOP_RUN_TOKEN", "WORKSHOP_DEVELOPMENT_TOKEN", "WORKSHOP_TOKEN")
+                           if os.environ.get(k, "").strip()), "")
+    workshop_url = next((os.environ[k].strip() for k in ("WORKSHOP_BROKER_URL", "WORKSHOP_DEVELOPMENT_URL")
+                         if os.environ.get(k, "").strip()), settings.workshop_url)
     if choice == "rule":
         return None
     if choice in ("auto", "workshop") and workshop_token:
-        return WorkshopProvider(workshop_token, settings.workshop_url, settings.llm_timeout_s)
+        return WorkshopProvider(workshop_token, workshop_url, settings.llm_timeout_s)
     if choice in ("auto", "anthropic") and anthropic_key:
         return AnthropicProvider(anthropic_key, settings.anthropic_model, settings.llm_timeout_s)
     if choice in ("auto", "openrouter") and openrouter_key:

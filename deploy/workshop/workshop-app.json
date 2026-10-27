@@ -1,4 +1,35 @@
 {
+  "schemaVersion": "workshop.app.v1",
   "slug": "local-aabe0441-4be5-49eb-9bed-3278ebdf386e",
-  "name": "ASL Bridge"
+  "title": "ASL Bridge",
+  "description": "A video call with an agent that reads American Sign Language and fingerspelling from your camera and answers in captions, speech or signs.",
+  "runtime": {
+    "languages": ["python312"],
+    "profile": "standard",
+    "build": ["python3.12", "-m", "compileall", "-q", "main.py", "backend/app"],
+    "start": ["python3.12", "main.py"],
+    "port": 8080,
+    "healthPath": "/api/health"
+  },
+  "instructions": "Allow the camera and press Start conversation. Sign a few words (for example HELLO, NAME, WHAT), then lower your hands and the agent answers. Switch Replies to ASL to have it sign back. Tap a caption word to fix a misread sign, or press ABC to fingerspell a name.",
+  "inference": {
+    "mode": "selectable",
+    "models": [
+      "deepseek/deepseek-v4.1-flash",
+      "openai/gpt-6-luna",
+      "z-ai/glm-5.3-flash",
+      "anthropic/claude-haiku-5.5"
+    ],
+    "defaultModel": "openai/gpt-6-luna",
+    "defaultProfile": "luna-auto",
+    "estimatedUsdPerVisit": {"low": 0, "high": 0.5},
+    "estimateBasis": "One short model call per signed turn; a visit of about 30 turns."
+  },
+  "network": {
+    "classServices": [],
+    "publicHttpsDomains": ["storage.googleapis.com"],
+    "publicWeb": false
+  },
+  "storage": {"visitorMiB": 0, "schema": "chat.v1"},
+  "integrations": []
 }

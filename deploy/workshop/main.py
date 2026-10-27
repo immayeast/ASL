@@ -13,6 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BACKEND = ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
+# the host installs pyproject.toml/uv.lock into .venv; start with python3.12 main.py still finds those packages
+for site in sorted((ROOT / ".venv" / "lib").glob("python3*/site-packages")):
+    sys.path.insert(0, str(site))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 os.environ.setdefault("ASL_HOSTED", "true")
@@ -44,7 +47,7 @@ def main() -> None:
     fetch_trackers()
     import uvicorn
 
-    uvicorn.run("app.main:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), proxy_headers=True,
+    uvicorn.run("app.main:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), proxy_headers=True,
                 forwarded_allow_ips="*", workers=1)
 
 
