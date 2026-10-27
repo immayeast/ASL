@@ -1,0 +1,57 @@
+"""Look into fingerspelling attempts that were read wrong, without starting the app.
+
+  backend/.venv/bin/python scripts/check_spelling.py
+
+The app keeps the last 10 spellings as landmarks (no video) in backend/data/spelling_attempts/. For each one this
+prints how many frames it had, how often a hand was seen and which one, the camera shape against the training
+videos', and what the installed reader makes of it with and without the camera-shape correction.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BACKEND = ROOT / "backend"
+sys.path.insert(0, str(BACKEND))
+
+import numpy as np  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+from app.vision import fingerspell as F  # noqa: E402
+
+
+def main() -> int:
+    settings = get_settings()
+    reader = F.FingerspellReader(settings.assets_dir)
+    if not reader.available:
+        print(f"No fingerspelling model in {reader.dir}; run scripts/train_fingerspelling.py first.")
+        return 1
+    target = reader.info.get("train_aspect")
+    print(f"Model {reader.info.get('version')}, validation CER {reader.info.get('report', {}).get('val_cer')}, "
+          f"training videos' height / width: {target or 'not measured (run train_fingerspelling.py --measure-aspect)'}")
+    attempts = sorted((settings.data_dir / "spelling_attempts").glob("*.npy"))
+    if not attempts:
+        print(f"No attempts in {settings.data_dir / 'spelling_attempts'}: spell something with the ABC button first.")
+        return 1
+    sess, meta = reader._model
+    for path in attempts:
+        hol = np.load(path).astype(np.float32)
+        raw = F.raw_from_holistic(hol)
+        left, right = F._hand_seen(raw[:, :21]), F._hand_seen(raw[:, 21:42])
+        aspect = F.frame_aspect(raw)
+
+        def read(r):
+            (logits,) = sess.run(None, {"x": F.features(r)[None]})
+            return F.greedy_decode(logits[0], meta["chars"])
+
+        plain, corrected = read(raw), read(F.match_aspect(raw, target))
+        print(f"\n{path.stem}: {len(hol)} frames, left hand {left.mean():.0%}, right hand {right.mean():.0%}, "
+              f"body {'seen' if aspect else 'not seen'}, camera height / width {aspect or '?'}")
+        print(f"  read as is:            {plain[0]!r} (confidence {plain[1]:.2f})")
+        print(f"  camera shape corrected: {corrected[0]!r} (confidence {corrected[1]:.2f})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

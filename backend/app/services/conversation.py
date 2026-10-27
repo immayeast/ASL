@@ -7,7 +7,9 @@ and turns each reply's ASL gloss into a sign plan the page can play.
 """
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from collections import defaultdict
 
 import numpy as np
@@ -17,6 +19,8 @@ from ..agent.signing import SignLibrary, normalize, plan_signs
 from ..vision.fingerspell import FingerspellReader
 from .learning import PersonalLearning
 from .live import LiveInputError, LiveOutput, LiveTranslator
+
+log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 500
 
@@ -183,6 +187,8 @@ class ConversationSession:
             return [], None
         text, conf = self.speller.read(np.stack(frames)) if frames and not msg.get("cancel") else ("", 0.0)
         word = " ".join(text.split())
+        if frames and not msg.get("cancel"):
+            self._keep_attempt(np.stack(frames), word)
         done = {"type": "spelling", "on": False, "text": word, "confidence": round(conf, 3), "target": target}
         if not word:
             return [done], None
@@ -190,6 +196,19 @@ class ConversationSession:
             inp, ack = self.correction({"type": "correct", **target, "label": None, "text": word})
             return [done, ack], inp
         return [done], self.text_input({"text": word}, how="spelled")
+
+    def _keep_attempt(self, frames: np.ndarray, word: str, keep: int = 10) -> None:
+        """The last few spellings as landmarks (hand, body and face points; never video), in
+        <data_dir>/spelling_attempts/, so a reading that went wrong can be looked into."""
+        try:
+            d = self.tr.settings.data_dir / "spelling_attempts"
+            d.mkdir(parents=True, exist_ok=True)
+            name = time.strftime("%Y%m%d-%H%M%S") + "-" + ("".join(c for c in word if c.isalnum())[:20] or "nothing")
+            np.save(d / f"{name}.npy", frames.astype(np.float16))
+            for old in sorted(d.glob("*.npy"))[:-keep]:
+                old.unlink()
+        except OSError as e:  # a full disk must not break the call
+            log.warning("could not keep the spelling attempt: %s", e)
 
     def spelling_preview(self) -> dict | None:
         """What has been spelled so far, every few frames while spelling."""
