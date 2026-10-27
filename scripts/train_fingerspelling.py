@@ -204,12 +204,18 @@ def augment(raw: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return raw
 
 
+PAD_FRAMES = 64
+MAX_FRAMES = 384  # longer recordings are cut (about 25 seconds at 15 frames a second); a few are much longer
+
+
 def batches(data, size: int, rng: np.random.Generator | None):
     order = rng.permutation(len(data)) if rng is not None else np.arange(len(data))
     for i in range(0, len(order), size):
         items = [data[j] for j in order[i:i + size]]
-        xs = [F.features(augment(c, rng) if rng is not None else c.astype(np.float32)) for c, _, _ in items]
-        T = max(len(x) for x in xs)
+        xs = [F.features(augment(c, rng) if rng is not None else c.astype(np.float32))[:MAX_FRAMES] for c, _, _ in items]
+        # padded to a multiple of PAD_FRAMES: every new batch length makes the GPU (MPS) build and keep another graph,
+        # which used gigabytes of memory and filled the disk with its cache
+        T = -(-max(len(x) for x in xs) // PAD_FRAMES) * PAD_FRAMES
         x = np.zeros((len(xs), T, F.N_FEATURES), np.float32)
         mask = np.zeros((len(xs), T), bool)
         for k, f in enumerate(xs):
@@ -386,6 +392,9 @@ def main(argv=None) -> int:
         best, _ = evaluate(model, val, chars, device)
         best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         print(f"validation CER {best:.3f}", flush=True)
+    elif args.init:  # only weights that beat the ones we started from are kept
+        best, _ = evaluate(model, val, chars, device)
+        print(f"starting validation CER {best:.3f}", flush=True)
     for epoch in range(1, 0 if args.from_checkpoint else args.epochs + 1):
         seen, loss_sum = 0, 0.0
         for x, mask, labels in batches(train, args.batch, rng):
@@ -418,10 +427,12 @@ def main(argv=None) -> int:
         if cer < best:
             best, best_state = cer, {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             torch.save(best_state, args.out / "best.pt")
+        if device == "mps":
+            torch.mps.empty_cache()
         if (time.time() - t0) >= budget:
             break
     if best_state is None:
-        raise SystemExit("No training happened.")
+        raise SystemExit("No round beat the starting weights; nothing saved or installed." if args.init else "No training happened.")
 
     info = {"input": F.INPUT, "chars": chars, "train_aspect": train_aspect(args.cache),
             "version": f"fingerspell-{time.strftime('%Y%m%d-%H%M')}",
