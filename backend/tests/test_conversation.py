@@ -396,7 +396,7 @@ class FakeSpeller:
     def __init__(self):
         self.frames = []
 
-    def read(self, frames):
+    def read(self, frames, words=None):
         self.frames.append(len(frames))
         return ("sam", 0.8) if len(frames) else ("", 0.0)
 
@@ -499,3 +499,11 @@ def test_spelling_ends_by_itself_when_the_hands_are_lowered(app):
             got = receive_until(ws, "agent_reply")
             assert any(m["type"] == "spelling" and not m["on"] and m["text"] == "sam" for m in got)
             assert got[-1]["understood"] == "sam"
+
+
+def test_names_the_signer_spells_are_kept_for_the_reader(app):
+    with TestClient(app) as c:
+        assert c.get("/api/spelling/words").json() == {"words": []}
+        assert c.put("/api/spelling/words", json={"words": ["Kikki", "kikki", "Boston"]}).json() == {"words": ["kikki", "boston"]}
+        assert c.get("/api/spelling/words").json() == {"words": ["kikki", "boston"]}
+        assert c.put("/api/spelling/words", json={"words": "kikki"}).status_code == 422

@@ -140,6 +140,99 @@ def greedy_decode(logits: np.ndarray, chars: list[str]) -> tuple[str, float]:
     return "".join(text), float(np.mean(conf)) if conf else 0.0
 
 
+def _log_softmax(logits: np.ndarray) -> np.ndarray:
+    z = logits - logits.max(axis=-1, keepdims=True)
+    return z - np.log(np.exp(z).sum(axis=-1, keepdims=True))
+
+
+def ctc_nll(logp: np.ndarray, text: str, chars: list[str]) -> float:
+    """-log P(text | frames) under CTC (blank = 0), summed over every alignment; inf for a letter the model lacks."""
+    try:
+        ids = [chars.index(c) + 1 for c in text]
+    except ValueError:
+        return float("inf")
+    ext = [0]
+    for k in ids:
+        ext += [k, 0]
+    S, T = len(ext), len(logp)
+    if T == 0 or not ids:
+        return float(-logp[:, 0].sum()) if not ids else float("inf")
+    a = np.full(S, -np.inf)
+    a[0], a[1] = logp[0, 0], logp[0, ext[1]]
+    for t in range(1, T):
+        prev = a
+        a = prev.copy()
+        a[1:] = np.logaddexp(a[1:], prev[:-1])
+        skip = np.array([s >= 2 and ext[s] != 0 and ext[s] != ext[s - 2] for s in range(S)])
+        a[2:] = np.where(skip[2:], np.logaddexp(a[2:], prev[:-2]), a[2:])
+        a += logp[t, ext]
+    return float(-np.logaddexp(a[-1], a[-2]))
+
+
+def edit_distance(a: str, b: str) -> int:
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
+SNAP_NATS = 4.0  # a known word may be this much less likely than the plain reading and still be taken
+
+
+def snap_to_known(logits: np.ndarray, chars: list[str], text: str, words: list[str]) -> tuple[str | None, list[dict]]:
+    """The signer's known words (a name they spell often) that the plain reading `text` is close to, scored by how
+    well each explains the frames. Returns the word to use instead of `text` (None: keep it) and the scores."""
+    if not text or not words:
+        return None, []
+    logp = _log_softmax(logits)
+    base = ctc_nll(logp, text, chars)
+    scored = []
+    for w in dict.fromkeys(x.lower() for x in words):
+        if w != text and edit_distance(text, w) <= max(1, round(len(w) * 0.6)):
+            scored.append({"word": w, "extra_nats": round(ctc_nll(logp, w, chars) - base, 2)})
+    scored.sort(key=lambda d: d["extra_nats"])
+    best = scored[0] if scored and scored[0]["extra_nats"] <= SNAP_NATS else None
+    return (best["word"] if best else None), scored
+
+
+class SpelledWords:
+    """Names and words this signer spells often, kept in <data_dir>/spelled_words.json: readings close to one of
+    them are snapped to it (see snap_to_known), since a double letter or a rushed letter is easily misread."""
+
+    MAX = 50
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    def list(self) -> list[str]:
+        try:
+            words = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return []
+        return [str(w) for w in words if isinstance(w, str)] if isinstance(words, list) else []
+
+    def set(self, words: list[str]) -> list[str]:
+        clean = []
+        for w in words:
+            w = "".join(c for c in str(w).lower() if c.isalpha() or c in " '-").strip()[:30]
+            if len(w) >= 2 and w not in clean:
+                clean.append(w)
+        clean = clean[-self.MAX:]
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(clean))
+        except OSError as e:
+            log.warning("could not save the spelled words: %s", e)
+        return clean
+
+    def add(self, word: str) -> None:
+        words = self.list()
+        if word.lower() not in words:
+            self.set(words + [word])
+
+
 class FingerspellReader:
     """Loads backend/assets/fingerspell/fingerspell.onnx when it has been trained; .available says whether it is."""
 
@@ -172,8 +265,9 @@ class FingerspellReader:
     def info(self) -> dict:
         return self._model[1] if self._model else {}
 
-    def read(self, holistic_frames: np.ndarray) -> tuple[str, float]:
-        """Holistic frames (T, 543, 2 or 3) of someone spelling -> (letters, confidence). ("", 0.0) without a model."""
+    def read(self, holistic_frames: np.ndarray, words: list[str] | None = None) -> tuple[str, float]:
+        """Holistic frames (T, 543, 2 or 3) of someone spelling -> (letters, confidence). ("", 0.0) without a model.
+        With `words` (the signer's known names and words), a reading close to one of them becomes that word."""
         if self._model is None or len(holistic_frames) < 3:
             return "", 0.0
         sess, meta = self._model
@@ -181,4 +275,6 @@ class FingerspellReader:
         raw = match_aspect(raw_from_holistic(reslot_by_arm(holistic_frames)), meta.get("train_aspect"))
         x = features(raw)[None]
         (logits,) = sess.run(None, {"x": x})
-        return greedy_decode(logits[0], meta["chars"])
+        text, conf = greedy_decode(logits[0], meta["chars"])
+        known, _ = snap_to_known(logits[0], meta["chars"], text, words or [])
+        return (known, conf) if known else (text, conf)

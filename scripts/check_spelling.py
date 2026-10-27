@@ -39,6 +39,8 @@ def main() -> int:
         print(f"No attempts in {settings.data_dir / 'spelling_attempts'}: spell something with the ABC button first.")
         return 1
     sess, meta = reader._model
+    known = F.SpelledWords(settings.data_dir / "spelled_words.json").list()
+    print(f"Names you fingerspell: {', '.join(known) or 'none (add them on the conversation page)'}")
     for path in attempts:
         hol = np.load(path).astype(np.float32)
         raw = F.raw_from_holistic(hol)
@@ -49,14 +51,19 @@ def main() -> int:
 
         def read(r):
             (logits,) = sess.run(None, {"x": F.features(r)[None]})
-            return F.greedy_decode(logits[0], meta["chars"])
+            return F.greedy_decode(logits[0], meta["chars"]), logits[0]
 
-        plain, corrected = read(raw), read(F.match_aspect(fixed, target))
+        (plain, _), (corrected, logits) = read(raw), read(F.match_aspect(fixed, target))
         print(f"\n{path.stem}: {len(hol)} frames, left hand {left.mean():.0%}, right hand {right.mean():.0%}, "
               f"body {'seen' if aspect else 'not seen'}, camera height / width {aspect or '?'}")
         print(f"  by arm: left hand {fl.mean():.0%}, right hand {fr.mean():.0%}")
         print(f"  read as is:            {plain[0]!r} (confidence {plain[1]:.2f})")
         print(f"  as the app reads it:   {corrected[0]!r} (confidence {corrected[1]:.2f})  (hands by arm, camera shape corrected)")
+        if known:
+            word, scores = F.snap_to_known(logits, meta["chars"], corrected[0], known)
+            near = ", ".join(f"{d['word']} (+{d['extra_nats']})" for d in scores) or "none close enough"
+            print(f"  with your names:       {(word or corrected[0])!r}  (close names, how much less likely: {near}; "
+                  f"taken up to +{F.SNAP_NATS})")
     return 0
 
 

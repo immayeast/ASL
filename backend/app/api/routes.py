@@ -5,7 +5,7 @@ import asyncio
 import logging
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -64,6 +64,20 @@ def list_sessions(request: Request):
 def forget_conversations(request: Request):
     """The agent forgets everything it remembered from earlier calls."""
     svc(request).forget_conversations()
+
+
+@router.get("/spelling/words")
+def spelled_words(request: Request) -> dict:
+    """Names and words the signer spells often: fingerspelled readings close to one of them become that word."""
+    return {"words": svc(request).spelled_words.list()}
+
+
+@router.put("/spelling/words")
+def set_spelled_words(request: Request, body: dict = Body(...)) -> dict:
+    words = body.get("words")
+    if not isinstance(words, list):
+        raise HTTPException(422, "'words' must be a list of strings.")
+    return {"words": svc(request).spelled_words.set([w for w in words if isinstance(w, str)])}
 
 
 @router.delete("/sessions")

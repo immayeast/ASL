@@ -77,3 +77,26 @@ def test_a_hand_whose_label_flips_is_kept_on_the_side_of_its_arm():
     no_pose = flipped.copy()
     no_pose[:, 489:522] = np.nan
     assert np.allclose(F.reslot_by_arm(no_pose), no_pose, equal_nan=True)  # without the arms, labels are kept
+
+
+def test_ctc_likelihood_and_known_words_fix_a_dropped_double_letter(tmp_path):
+    from app.vision.fingerspell import SpelledWords, _log_softmax, ctc_nll, edit_distance, greedy_decode, snap_to_known
+
+    chars = list("abcdefghijklmnopqrstuvwxyz")
+    k, i = chars.index("k") + 1, chars.index("i") + 1
+    # frames that read k-i-k-k-i, but with no blank between the two k's (greedy collapses them to "kiki")
+    path = [k, k, 0, i, i, 0, k, k, k, k, 0, i, 0]
+    logits = np.full((len(path), 27), -2.0, dtype=np.float32)
+    for t, c in enumerate(path):
+        logits[t, c] = 3.0
+    logits[8, 0] = 2.5  # a weak hint of the pause between the two k's
+    text, _ = greedy_decode(logits, chars)
+    assert text == "kiki" and edit_distance(text, "kikki") == 1
+    lp = _log_softmax(logits)
+    assert ctc_nll(lp, "kiki", chars) < ctc_nll(lp, "kikki", chars) < ctc_nll(lp, "bob", chars)
+    assert snap_to_known(logits, chars, text, ["Kikki", "bob"])[0] == "kikki"
+    assert snap_to_known(logits, chars, text, ["bob"])[0] is None  # nothing close: the reading stays
+    words = SpelledWords(tmp_path / "w.json")
+    assert words.list() == [] and words.set(["Kikki", " kikki", "x", "New York!"]) == ["kikki", "new york"]
+    words.add("Sam")
+    assert words.list() == ["kikki", "new york", "sam"]

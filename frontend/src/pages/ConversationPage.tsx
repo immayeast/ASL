@@ -212,6 +212,36 @@ function AgentTile({ reply, mode, thinking, speaking }: { reply: AgentReply | nu
   )
 }
 
+/** Names and words the signer spells often. A fingerspelled reading close to one of them becomes that word, which
+ * catches a dropped double letter ("kiki" for "kikki") or a rushed letter. */
+function SpelledWordsField() {
+  const [text, setText] = useState('')
+  const [saved, setSaved] = useState<'idle' | 'saved' | 'failed'>('idle')
+  useEffect(() => {
+    api.spelledWords().then((r) => setText(r.words.join(', ')), () => undefined)
+  }, [])
+  const save = (e: FormEvent) => {
+    e.preventDefault()
+    api.setSpelledWords(text.split(/[,\n]/)).then(
+      (r) => {
+        setText(r.words.join(', '))
+        setSaved('saved')
+      },
+      () => setSaved('failed'),
+    )
+  }
+  return (
+    <form onSubmit={save} className="flex w-full max-w-md flex-wrap items-center justify-center gap-2 text-sm text-muted">
+      <label htmlFor="spelled-words">Names you fingerspell</label>
+      <input id="spelled-words" value={text} placeholder="your name, a street, a pet" onChange={(e) => { setText(e.target.value); setSaved('idle') }}
+        className="min-w-0 flex-1 rounded-full border border-line px-3 py-1.5 text-ink" />
+      <button type="submit" className="rounded-full border border-line px-3 py-1.5 hover:text-ink">
+        {saved === 'saved' ? 'Saved' : saved === 'failed' ? 'Try again' : 'Save'}
+      </button>
+    </form>
+  )
+}
+
 export function ConversationPage() {
   const speech = useSpeech()
   const [voice, setVoice] = useState(false) // captions and signs come first; speech is for hearing people nearby
@@ -319,6 +349,7 @@ export function ConversationPage() {
               Learn from my corrections
             </label>
           </div>
+          <SpelledWordsField />
           <Button variant="primary" onClick={c.start} className="!rounded-full !px-7 !py-3 !text-base">
             Start conversation
           </Button>

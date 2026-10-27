@@ -28,7 +28,7 @@ from ..models.schemas import ClarificationIn, FeedbackIn, SessionStatus, utcnow
 from ..vision import features as F
 from ..vision import preprocess as P
 from ..vision.features import InsufficientLandmarks
-from ..vision.fingerspell import FingerspellReader
+from ..vision.fingerspell import FingerspellReader, SpelledWords
 from ..vision.recognizer import MODEL_FILE, build_recognizers, load_demo_scenarios, load_vocabulary
 from ..vision.training import Sample, train_bundle
 from . import media_service
@@ -71,6 +71,7 @@ class InterpretationService:
         self._live_slots = threading.BoundedSemaphore(settings.live_max_sessions)
         self.sign_library = SignLibrary(settings.sign_refs_dir)
         self.fingerspell = FingerspellReader(settings.assets_dir)
+        self.spelled_words = SpelledWords(settings.data_dir / "spelled_words.json")
         from ..vision.sign_model import STORED_POINTS
 
         self.learning = PersonalLearning(settings.personal_dir, STORED_POINTS) if settings.learn_from_corrections else None
@@ -287,7 +288,7 @@ class InterpretationService:
         agent = ConversationAgent(vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps,
                                   memory_path=self.settings.conversation_memory_path if self.settings.conversation_memory else None,
                                   accuracy=getattr(rec, "test_accuracy", None))
-        return ConversationSession(tr, agent, self.sign_library, self.learning, self.fingerspell)
+        return ConversationSession(tr, agent, self.sign_library, self.learning, self.fingerspell, self.spelled_words)
 
     def forget_conversations(self) -> None:
         """Delete what the conversation agent remembers between calls."""

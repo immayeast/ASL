@@ -35,6 +35,9 @@ const json = (body: unknown): RequestInit => ({
 
 export const api = {
   forgetConversations: () => request<void>('/api/conversation/memory', { method: 'DELETE' }),
+  spelledWords: () => request<{ words: string[] }>('/api/spelling/words'),
+  setSpelledWords: (words: string[]) =>
+    request<{ words: string[] }>('/api/spelling/words', { ...json({ words }), method: 'PUT' }),
   system: () => request<SystemInfo>('/api/system'),
   createSession: (retain_media: boolean, demo_scenario?: string | null) =>
     request<Session>('/api/sessions', json({ retain_media, demo_scenario: demo_scenario || null })),

@@ -16,7 +16,7 @@ import numpy as np
 
 from ..agent.conversation import AgentReply, ConversationAgent, InvalidAction, UserInput
 from ..agent.signing import SignLibrary, normalize, plan_signs
-from ..vision.fingerspell import FingerspellReader
+from ..vision.fingerspell import FingerspellReader, SpelledWords
 from .learning import PersonalLearning
 from .live import SPELL_REST_MS, LiveInputError, LiveOutput, LiveTranslator
 
@@ -27,7 +27,8 @@ MAX_TEXT_CHARS = 500
 
 class ConversationSession:
     def __init__(self, translator: LiveTranslator, agent: ConversationAgent, library: SignLibrary,
-                 learning: PersonalLearning | None = None, speller: FingerspellReader | None = None):
+                 learning: PersonalLearning | None = None, speller: FingerspellReader | None = None,
+                 spelled_words: SpelledWords | None = None):
         self.tr = translator
         self.agent = agent
         self.library = library
@@ -37,6 +38,7 @@ class ConversationSession:
         self._unrecognized: dict[int, int] = defaultdict(int)
         self._typed_id = 0
         self.speller = speller
+        self.spelled_words = spelled_words  # names and words the signer spells often; readings snap to them
         self._spell_target: dict | None = None  # the word a spelling replaces: {utterance_id, segment_id}
         self._spell_read = 0  # frames already decoded for the live "spelling" preview
         translator.keep_low_confidence = True
@@ -186,7 +188,7 @@ class ConversationSession:
         self.tr.spelling, self._spell_target = None, None
         if frames is None:
             return [], None
-        text, conf = self.speller.read(np.stack(frames)) if frames and not msg.get("cancel") else ("", 0.0)
+        text, conf = self.speller.read(np.stack(frames), self._known()) if frames and not msg.get("cancel") else ("", 0.0)
         word = " ".join(text.split())
         if frames and not msg.get("cancel"):
             self._keep_attempt(np.stack(frames), word)
@@ -197,6 +199,9 @@ class ConversationSession:
             inp, ack = self.correction({"type": "correct", **target, "label": None, "text": word})
             return [done, ack], inp
         return [done], self.text_input({"text": word}, how="spelled")
+
+    def _known(self) -> list[str]:
+        return self.spelled_words.list() if self.spelled_words is not None else []
 
     def _keep_attempt(self, frames: np.ndarray, word: str, keep: int = 10) -> None:
         """The last few spellings as landmarks (hand, body and face points; never video), in
@@ -223,7 +228,7 @@ class ConversationSession:
         if frames is None or not self.speller or len(frames) - self._spell_read < 4:
             return None
         self._spell_read = len(frames)
-        text, conf = self.speller.read(np.stack(frames))
+        text, conf = self.speller.read(np.stack(frames), self._known())
         return {"type": "spelling", "on": True, "text": " ".join(text.split()), "confidence": round(conf, 3),
                 "target": self._spell_target}
 
