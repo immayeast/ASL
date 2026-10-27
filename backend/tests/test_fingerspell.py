@@ -62,3 +62,18 @@ def test_a_wide_webcam_is_made_to_look_like_the_tall_training_videos():
     no_pose = raw.copy()
     no_pose[:, F.NOSE:] = np.nan
     assert F.frame_aspect(no_pose) is None and F.match_aspect(no_pose, a_tall) is no_pose
+
+
+def test_a_hand_whose_label_flips_is_kept_on_the_side_of_its_arm():
+    rng = np.random.default_rng(2)
+    hol = _spelling(rng, frames=10)  # the right hand spells, near the right wrist
+    hol[:, 489 + 16] = hol[:, 522]  # pose right wrist at the hand's wrist
+    hol[:, 489 + 15] = (0.2, 0.8)  # pose left wrist down at the side
+    flipped = hol.copy()
+    flipped[::2, 468:489], flipped[::2, 522:543] = hol[::2, 522:543], np.nan  # labelled "left" every other frame
+    fixed = F.reslot_by_arm(flipped)
+    assert np.isfinite(fixed[:, 522:543]).all() and np.isnan(fixed[:, 468:489]).all()
+    assert np.allclose(fixed, hol, equal_nan=True)
+    no_pose = flipped.copy()
+    no_pose[:, 489:522] = np.nan
+    assert np.allclose(F.reslot_by_arm(no_pose), no_pose, equal_nan=True)  # without the arms, labels are kept

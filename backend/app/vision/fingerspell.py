@@ -28,6 +28,38 @@ _HOLISTIC = np.concatenate((np.arange(468, 489), np.arange(522, 543), [489, 500,
 N_FEATURES = 42 + 2 + 42 + 1
 
 
+_L_HAND, _R_HAND, _POSE_WRISTS = slice(468, 489), slice(522, 543), (489 + 15, 489 + 16)  # holistic layout
+
+
+def reslot_by_arm(frames: np.ndarray) -> np.ndarray:
+    """Holistic frames with each hand moved to the side of the arm it is on (the pose's wrists).
+
+    The hand model's left / right label flips from frame to frame for a hand seen face-on, as a spelling hand is, so
+    one hand ends up split between both slots and the reader sees half its frames. The pose knows which arm is which,
+    so each hand goes to the slot of the pose wrist it is nearest. Frames without the pose keep their labels."""
+    f = np.array(frames, np.float32)
+    left, right = f[:, _L_HAND, :2], f[:, _R_HAND, :2]
+    pl, pr = f[:, _POSE_WRISTS[0], :2], f[:, _POSE_WRISTS[1], :2]
+    for t in range(len(f)):
+        hands = [h for h in (left[t], right[t]) if np.isfinite(h).all()]
+        if not hands or not (np.isfinite(pl[t]).all() and np.isfinite(pr[t]).all()):
+            continue
+        slots = {}
+        for h in sorted(hands, key=lambda h: -abs(np.linalg.norm(h[0] - pl[t]) - np.linalg.norm(h[0] - pr[t]))):
+            side = "left" if np.linalg.norm(h[0] - pl[t]) <= np.linalg.norm(h[0] - pr[t]) else "right"
+            if side in slots:  # both nearest the same wrist: the other one goes to the other side
+                side = "right" if side == "left" else "left"
+            slots[side] = h
+        new = np.full((2, 21, 2), np.nan, np.float32)
+        for i, side in enumerate(("left", "right")):
+            if side in slots:
+                new[i] = slots[side]
+        f[t, _L_HAND, :2], f[t, _R_HAND, :2] = new[0], new[1]
+        if f.shape[-1] > 2:
+            f[t, _L_HAND, 2:], f[t, _R_HAND, 2:] = np.nan, np.nan  # depth is not used for spelling
+    return f
+
+
 def raw_from_holistic(frames: np.ndarray) -> np.ndarray:
     """(T, 543, >=2) holistic landmarks in the app's layout -> (T, 45, 2), NaN where not detected."""
     return np.asarray(frames, np.float32)[:, _HOLISTIC, :2]
@@ -146,7 +178,7 @@ class FingerspellReader:
             return "", 0.0
         sess, meta = self._model
         # the camera's shape made to match the training videos' (train_aspect, measured by the training script)
-        raw = match_aspect(raw_from_holistic(holistic_frames), meta.get("train_aspect"))
+        raw = match_aspect(raw_from_holistic(reslot_by_arm(holistic_frames)), meta.get("train_aspect"))
         x = features(raw)[None]
         (logits,) = sess.run(None, {"x": x})
         return greedy_decode(logits[0], meta["chars"])

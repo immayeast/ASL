@@ -4,7 +4,7 @@
 
 The app keeps the last 10 spellings as landmarks (no video) in backend/data/spelling_attempts/. For each one this
 prints how many frames it had, how often a hand was seen and which one, the camera shape against the training
-videos', and what the installed reader makes of it with and without the camera-shape correction.
+videos', and what the installed reader makes of it as recorded and as the app reads it now.
 """
 from __future__ import annotations
 
@@ -39,17 +39,20 @@ def main() -> int:
         hol = np.load(path).astype(np.float32)
         raw = F.raw_from_holistic(hol)
         left, right = F._hand_seen(raw[:, :21]), F._hand_seen(raw[:, 21:42])
+        fixed = F.raw_from_holistic(F.reslot_by_arm(hol))  # what the app reads: each hand on the side of its arm
+        fl, fr = F._hand_seen(fixed[:, :21]), F._hand_seen(fixed[:, 21:42])
         aspect = F.frame_aspect(raw)
 
         def read(r):
             (logits,) = sess.run(None, {"x": F.features(r)[None]})
             return F.greedy_decode(logits[0], meta["chars"])
 
-        plain, corrected = read(raw), read(F.match_aspect(raw, target))
+        plain, corrected = read(raw), read(F.match_aspect(fixed, target))
         print(f"\n{path.stem}: {len(hol)} frames, left hand {left.mean():.0%}, right hand {right.mean():.0%}, "
               f"body {'seen' if aspect else 'not seen'}, camera height / width {aspect or '?'}")
+        print(f"  by arm: left hand {fl.mean():.0%}, right hand {fr.mean():.0%}")
         print(f"  read as is:            {plain[0]!r} (confidence {plain[1]:.2f})")
-        print(f"  camera shape corrected: {corrected[0]!r} (confidence {corrected[1]:.2f})")
+        print(f"  as the app reads it:   {corrected[0]!r} (confidence {corrected[1]:.2f})  (hands by arm, camera shape corrected)")
     return 0
 
 

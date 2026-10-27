@@ -404,7 +404,7 @@ export function ConversationPage() {
             {fixWord && <FixBar word={fixWord} onFix={fix} onType={typeFix} onSpell={conv.canSpell ? spellFix : undefined} onClose={() => setFixing(null)} />}
             {spelling && (
               <div role="status" className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/60 px-4 py-2 backdrop-blur-md">
-                <span className="text-sm opacity-75">{spelling.target ? 'Spell the word' : 'Spelling'}</span>
+                <span className="text-sm opacity-75">{spelling.target ? 'Spell the word' : 'Spelling'}, lower your hand when done</span>
                 <span className="min-w-[4ch] font-mono text-xl tracking-[0.3em]">{spelling.text.toUpperCase() || '…'}</span>
                 <button type="button" onClick={() => c.stopSpelling()} className="rounded-full bg-teal-400 px-4 py-1.5 text-sm font-semibold text-black hover:bg-teal-300">Done</button>
                 <button type="button" onClick={() => c.stopSpelling(true)} className="rounded-full bg-white/20 px-4 py-1.5 text-sm hover:bg-white/30">Cancel</button>

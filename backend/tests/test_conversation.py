@@ -465,3 +465,23 @@ def test_conversation_socket_reports_an_agent_failure_instead_of_going_silent(ap
         assert reply["kind"] == "missed" and reply["agent"] == "error" and "boom" in reply["fallback_reason"]
         ws.send_text(json.dumps({"type": "text", "text": "still there?"}))
         assert receive_until(ws, "agent_reply")[-1]["agent"] == "error"  # the socket keeps working
+
+
+def test_spelling_ends_by_itself_when_the_hands_are_lowered(app):
+    from app.vision.types import FrameLandmarks
+
+    with TestClient(app) as c:
+        app.state.service.fingerspell = FakeSpeller()
+        with c.websocket_connect("/api/conversation") as ws:
+            receive_until(ws, "agent_reply")
+            ws.send_text(json.dumps({"type": "spell", "on": True}))
+            receive_until(ws, "spelling")
+            frames = stream(["HELLO"], seed=2).frames[:40]
+            for t, fl in frames:
+                ws.send_text(json.dumps(as_msg(t, fl)))
+            end = frames[-1][0]
+            for k in range(1, 12):  # 0.9 s with no hands in view, and no "Done" tap
+                ws.send_text(json.dumps(as_msg(end + 83.0 * k, FrameLandmarks(0, end + 83.0 * k, []))))
+            got = receive_until(ws, "agent_reply")
+            assert any(m["type"] == "spelling" and not m["on"] and m["text"] == "sam" for m in got)
+            assert got[-1]["understood"] == "sam"

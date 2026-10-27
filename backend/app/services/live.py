@@ -250,6 +250,9 @@ SPLIT_MIN_SCORE = 0.3
 TRANSFORMER_SEGMENTER = SegmenterConfig(pre_roll_ms=600.0, hold_ms=350.0, hand_entry_gap_ms=300.0, utterance_gap_ms=800.0,
                                         partial_every_ms=250.0, confident_hold_ms=150.0, confident_utterance_gap_ms=500.0,
                                         rest_ms=300.0)
+# Spelling ends by itself once the hands have been down (out of the picture, or at its bottom edge) this long.
+SPELL_REST_MS = 700.0
+SPELL_REST_Y = 0.9
 EARLY_ACCEPT = 0.85  # an early guess this sure (and accepted by judge()), twice in a row, marks the sign confident
 
 _RANK = {"accepted": 2, "uncertain": 1, "unrecognized": 0}
@@ -293,6 +296,7 @@ class LiveTranslator:
         self._utterance_brows: list[tuple[float, float]] = []
         # while the signer fingerspells, frames are collected here (Holistic layout) instead of read as signs
         self.spelling: list[np.ndarray] | None = None
+        self.spell_hand_t: float | None = None  # when a hand was last up while spelling
         self._early: tuple[int, str] | None = None  # (segment, label) of the last confident mid-sign guess
 
     # ------------------------------------------------------------------ status
@@ -361,6 +365,8 @@ class LiveTranslator:
             if frame.landmarks.hands:
                 self.spelling.append(holistic_frame(frame.landmarks))
                 del self.spelling[:-600]
+                if not all(float(h.landmarks[0, 1]) >= SPELL_REST_Y for h in frame.landmarks.hands):
+                    self.spell_hand_t = frame.t_ms
             events = []
         else:
             events = self.segmenter.push(frame)

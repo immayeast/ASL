@@ -18,7 +18,7 @@ from ..agent.conversation import AgentReply, ConversationAgent, InvalidAction, U
 from ..agent.signing import SignLibrary, normalize, plan_signs
 from ..vision.fingerspell import FingerspellReader
 from .learning import PersonalLearning
-from .live import LiveInputError, LiveOutput, LiveTranslator
+from .live import SPELL_REST_MS, LiveInputError, LiveOutput, LiveTranslator
 
 log = logging.getLogger(__name__)
 
@@ -180,6 +180,7 @@ class ConversationSession:
                 except (TypeError, ValueError):
                     raise LiveInputError("bad_message", "'utterance_id' and 'segment_id' must be numbers.") from None
             self.tr.spelling, self._spell_target, self._spell_read = [], target, 0
+            self.tr.spell_hand_t = None
             return [{"type": "spelling", "on": True, "text": "", "target": target}], None
         frames, target = self.tr.spelling, self._spell_target
         self.tr.spelling, self._spell_target = None, None
@@ -209,6 +210,12 @@ class ConversationSession:
                 old.unlink()
         except OSError as e:  # a full disk must not break the call
             log.warning("could not keep the spelling attempt: %s", e)
+
+    def spelling_ended(self) -> bool:
+        """Whether the signer finished spelling by lowering their hands (then the word is read without a tap)."""
+        if self.tr.spelling is None or self.tr.spell_hand_t is None or len(self.tr.spelling) < 6:
+            return False
+        return self.tr._last_t - self.tr.spell_hand_t >= SPELL_REST_MS
 
     def spelling_preview(self) -> dict | None:
         """What has been spelled so far, every few frames while spelling."""

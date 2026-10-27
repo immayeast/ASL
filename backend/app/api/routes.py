@@ -369,6 +369,12 @@ async def conversation(ws: WebSocket):
                 await enqueue(conv.utterances(out))
                 if conv.tr.spelling is not None and (preview := await run_in_threadpool(conv.spelling_preview)):
                     await send(preview)
+                if conv.spelling_ended():  # hands lowered: read the word now, no "Done" tap needed
+                    msgs, inp = await run_in_threadpool(conv.spell, {"type": "spell", "on": False})
+                    for x in msgs:
+                        await send(x)
+                    if inp is not None:
+                        await enqueue([inp])
     except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     finally:
