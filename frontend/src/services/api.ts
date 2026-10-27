@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiBase'
 import type { EvaluationSummary, Session, SessionSummary, SystemInfo, TraceEvent } from '../types/api'
 
 export class ApiError extends Error {
@@ -13,7 +14,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
-    res = await fetch(path, init)
+    res = await fetch(apiUrl(path), init)
   } catch {
     throw new ApiError(0, 'network', 'Cannot reach the ASL Conversation Agent server. Is the backend running?')
   }

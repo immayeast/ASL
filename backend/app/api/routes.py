@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -193,7 +194,9 @@ def _origin_allowed(ws: WebSocket) -> bool:
     if not origin:
         return True  # not a browser
     allowed = {o.strip().rstrip("/") for o in ws.app.state.service.settings.cors_origins.split(",") if o.strip()}
-    return origin.rstrip("/") in allowed or urlsplit(origin).netloc == ws.headers.get("host")
+    regex = ws.app.state.service.settings.cors_origin_regex
+    return (origin.rstrip("/") in allowed or urlsplit(origin).netloc == ws.headers.get("host")
+            or bool(regex and re.fullmatch(regex, origin.rstrip("/"))))
 
 
 @router.websocket("/live")

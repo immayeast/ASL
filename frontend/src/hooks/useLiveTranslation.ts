@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
 import type { LiveCandidate, LiveMessage, LiveSentence, LiveSign } from '../types/api'
+import { wsUrl } from '../lib/apiBase'
 
 /** Live translation: streams webcam frames to /api/live while the person signs and collects
  * the captions, tentative guesses and refined sentences the server sends back. */
@@ -151,10 +152,7 @@ export function followView(prev: View, pose: number[][], vw: number, vh: number,
 
 const LOST_AFTER = 15 // frames without a body before the box opens to the whole frame to look for the signer
 
-function liveUrl(path: string) {
-  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${window.location.host}${path}`
-}
+const liveUrl = wsUrl
 
 export function useLiveTranslation({ fps = 12, width = 480, crop, speechMode, speak, createSocket, path = '/api/live', onAnyMessage }: LiveOptions) {
   const [state, dispatch] = useReducer(liveReducer, initialLiveState)

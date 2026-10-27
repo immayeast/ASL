@@ -45,6 +45,7 @@ def create_app(settings: Settings | None = None, service: InterpretationService 
     app = FastAPI(title="ASL Conversation Agent API", version="0.1.0")
     app.state.service = service or InterpretationService(settings)
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
+                       allow_origin_regex=settings.cors_origin_regex or None,
                        allow_methods=["*"], allow_headers=["*"])
 
     def err(status: int, code: str, message: str):

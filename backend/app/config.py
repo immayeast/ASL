@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     # Keys use their conventional names (no ASL_ prefix); read in llm/providers.py.
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # also allowed: origins matching this (e.g. https://.*\\.netlify\\.app when the page is on a static host)
+    cors_origin_regex: str = ""
 
     @model_validator(mode="after")
     def _hosted_keeps_nothing(self) -> "Settings":

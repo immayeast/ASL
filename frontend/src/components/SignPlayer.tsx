@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SignPlanItem, SignReference } from '../types/api'
+import { apiUrl } from '../lib/apiBase'
 
 /** Plays the agent's reply in ASL, one item at a time:
  * - a sign with a reference recording is animated from its hand and arm landmarks,
@@ -30,7 +31,7 @@ function loadReference(label: string) {
   if (!refCache.has(label))
     refCache.set(
       label,
-      fetch(`/api/signs/${encodeURIComponent(label)}/reference`)
+      fetch(apiUrl(`/api/signs/${encodeURIComponent(label)}/reference`))
         .then((r) => (r.ok ? (r.json() as Promise<SignReference>) : null))
         .catch(() => null),
     )
