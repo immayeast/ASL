@@ -224,7 +224,7 @@ class ConversationSession:
     def _keep_practice(self, frames: np.ndarray, word: str, keep: int = 2000) -> int | None:
         """A practice spelling as landmarks (never video) in <data_dir>/spelling_practice/<word>__<time>.npy, for
         scripts/train_fingerspelling.py --personal. Returns how many recordings of this word there are now."""
-        if len(frames) < 6:  # too short to hold a word
+        if len(frames) < 6 or not self.tr.settings.keep_spellings:  # too short to hold a word, or hosted
             return None
         try:
             d = self.tr.settings.data_dir / "spelling_practice"
@@ -240,6 +240,8 @@ class ConversationSession:
     def _keep_attempt(self, frames: np.ndarray, word: str, keep: int = 10) -> None:
         """The last few spellings as landmarks (hand, body and face points; never video), in
         <data_dir>/spelling_attempts/, so a reading that went wrong can be looked into."""
+        if not self.tr.settings.keep_spellings:
+            return
         try:
             d = self.tr.settings.data_dir / "spelling_attempts"
             d.mkdir(parents=True, exist_ok=True)

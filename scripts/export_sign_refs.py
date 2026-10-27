@@ -58,9 +58,9 @@ def load_clip(path: Path) -> list[dict]:
             arr = part.sort_values("landmark_index")[["x", "y"]].to_numpy(dtype=np.float64)
             if typ == "pose" and arr.shape[0] == 33:
                 sub = arr[POSE_POINTS]
-                f["pose"] = None if np.isnan(sub).any() else np.round(sub, 3).tolist()
+                f["pose"] = None if np.isnan(sub).any() else np.round(sub.astype(np.float64), 3).tolist()
             elif typ in ("left_hand", "right_hand") and arr.shape[0] == 21 and not np.isnan(arr).any():
-                f["hands"][typ.split("_")[0]] = np.round(arr, 3).tolist()
+                f["hands"][typ.split("_")[0]] = np.round(arr.astype(np.float64), 3).tolist()
         frames.append(f)
     return frames
 
@@ -97,9 +97,9 @@ def frames_from_clip(clip: np.ndarray) -> list[dict]:
         hands = {}
         for side, idx in (("left", M.LEFT_HAND), ("right", M.RIGHT_HAND)):
             h = f[idx]
-            hands[side] = None if np.isnan(h).any() else np.round(h, 3).tolist()
+            hands[side] = None if np.isnan(h).any() else np.round(h.astype(np.float64), 3).tolist()
         pose = f[pose_idx]
-        frames.append({"hands": hands, "pose": None if np.isnan(pose).any() else np.round(pose, 3).tolist()})
+        frames.append({"hands": hands, "pose": None if np.isnan(pose).any() else np.round(pose.astype(np.float64), 3).tolist()})
     return trim(frames)
 
 

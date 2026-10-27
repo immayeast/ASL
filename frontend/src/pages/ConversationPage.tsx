@@ -5,6 +5,7 @@ import { Button } from '../components/ui'
 import { useConversation, type ChatTurn } from '../hooks/useConversation'
 import { useNow } from '../hooks/useNow'
 import { useSpeech } from '../hooks/useSpeech'
+import { useSystem } from '../hooks/useSystem'
 import { elapsed } from '../lib/format'
 import { api } from '../services/api'
 import type { AgentReply, ReplyMode, UnderstoodWord } from '../types/api'
@@ -283,6 +284,8 @@ function SpelledWordsField() {
 
 export function ConversationPage() {
   const speech = useSpeech()
+  // hosted for others (a workshop): nothing is kept, so the learning, memory and practice controls are hidden
+  const hosted = useSystem().system?.hosted ?? false
   const [voice, setVoice] = useState(false) // captions and signs come first; speech is for hearing people nearby
   const [forgot, setForgot] = useState<'idle' | 'done' | 'failed'>('idle')
   const forget = () => api.forgetConversations().then(() => setForgot('done'), () => setForgot('failed'))
@@ -424,18 +427,23 @@ export function ConversationPage() {
               <input type="checkbox" checked={voice && speech.supported} disabled={!speech.supported} onChange={(e) => setVoice(e.target.checked)} />
               Also speak replies aloud (for hearing people nearby)
             </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={conv.learn} onChange={(e) => c.setLearn(e.target.checked)} />
-              Learn from my corrections
-            </label>
+            {!hosted && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={conv.learn} onChange={(e) => c.setLearn(e.target.checked)} />
+                Learn from my corrections
+              </label>
+            )}
           </div>
           <SpelledWordsField />
           <Button variant="primary" onClick={() => startCall(false)} className="!rounded-full !px-7 !py-3 !text-base">
             Start conversation
           </Button>
-          <button type="button" onClick={() => startCall(true)} className="text-sm text-muted underline hover:text-ink">
-            Practise fingerspelling, so it reads your hand better
-          </button>
+          {!hosted && (
+            <button type="button" onClick={() => startCall(true)} className="text-sm text-muted underline hover:text-ink">
+              Practise fingerspelling, so it reads your hand better
+            </button>
+          )}
+          {!hosted && (
           <p className="text-xs text-muted">
             The agent keeps what you talked about from call to call, and only brings it up when you ask it to remember ("do you remember me?"). It is kept on this computer and sent to the language model with each turn.{' '}
             {forgot === 'done' ? (
@@ -446,11 +454,14 @@ export function ConversationPage() {
               </button>
             )}
           </p>
+          )}
         </div>
         <p className="text-xs text-muted">
           Camera frames are processed in memory and never stored. The language model gets the recognized sign names with their alternatives, whether your eyebrows
-          marked a question, your typed text and what the agent remembers; never video or images. With learning on,
-          a sign you correct is saved on this computer as hand, body and face points (not video) to train the model on your signing.
+          marked a question, your typed text and what the agent remembers; never video or images.{' '}
+          {hosted
+            ? 'On this demo nothing you sign is kept, and each call starts fresh.'
+            : 'With learning on, a sign you correct is saved on this computer as hand, body and face points (not video) to train the model on your signing.'}
         </p>
       </div>
       {!on && conv.turns.length > 1 && (

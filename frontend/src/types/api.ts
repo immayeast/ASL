@@ -135,6 +135,7 @@ export interface SystemInfo {
   demo_scenarios: Record<string, string>
   limits: { max_upload_mb: number; max_video_seconds: number; agent_max_iterations: number; agent_max_recognition_runs: number }
   privacy: { raw_media_retained_by_default: boolean; vision_runs_locally: boolean }
+  hosted?: boolean
 }
 
 export interface ModeUsage {

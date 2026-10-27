@@ -15,3 +15,4 @@ playwright-report/
 backend/assets/sign_model/
 runs/
 backend/assets/fingerspell/
+deploy/workshop/dist/

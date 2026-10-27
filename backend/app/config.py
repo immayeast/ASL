@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -22,6 +23,13 @@ class Settings(BaseSettings):
     data_dir: Path = BACKEND_DIR / "data"
     assets_dir: Path = BACKEND_DIR / "assets"
     vocabulary_path: Path = BACKEND_DIR / "app" / "vision" / "vocabulary.json"
+    refs_dir: Path | None = None  # sign reference recordings; default <data_dir>/sign_refs
+    # The built frontend, served at / when present (the single-container deploy, Dockerfile in the repo root).
+    static_dir: Path | None = None
+
+    # Hosted for other people (a workshop or public demo): nothing anyone signs is kept, calls don't remember each
+    # other, and the endpoints that train or delete everything are off.
+    hosted: bool = False
 
     # Upload validation
     max_upload_mb: float = 30.0
@@ -81,6 +89,19 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    @model_validator(mode="after")
+    def _hosted_keeps_nothing(self) -> "Settings":
+        if self.hosted:
+            self.conversation_memory = False
+            self.learn_from_corrections = False
+            self.retain_media_with_consent = False
+        return self
+
+    @property
+    def keep_spellings(self) -> bool:
+        """Whether practice spellings and recent spelling attempts are saved as landmarks (never when hosted)."""
+        return not self.hosted
+
     @property
     def db_path(self) -> Path:
         return self.data_dir / "asl_bridge.sqlite3"
@@ -96,7 +117,7 @@ class Settings(BaseSettings):
     @property
     def sign_refs_dir(self) -> Path:
         """Reference landmark recordings the agent's ASL replies are animated from (scripts/export_sign_refs.py)."""
-        return self.data_dir / "sign_refs"
+        return self.refs_dir or self.data_dir / "sign_refs"
 
     @property
     def conversation_memory_path(self) -> Path:

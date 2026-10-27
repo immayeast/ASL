@@ -164,3 +164,20 @@ def test_training_flow(settings, video_file, monkeypatch):
     r = c.post("/api/training/train").json()
     assert r["report"]["sequence"]["held_out"]["split"] == "signer_independent"
     assert c.get("/api/system").json()["recognizers"]["landmark_classifier"]["available"] is True
+
+
+def test_hosted_mode_keeps_nothing_and_serves_the_web_app(tmp_path):
+    from app.config import Settings
+
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html><title>ASL Bridge</title>")
+    s = Settings(data_dir=tmp_path / "data", llm_provider="rule", hosted=True, static_dir=web, refs_dir=tmp_path / "refs")
+    assert not s.conversation_memory and not s.learn_from_corrections and not s.retain_media_with_consent
+    assert not s.keep_spellings and s.sign_refs_dir == tmp_path / "refs"
+    c = TestClient(create_app(s))
+    assert c.get("/api/system").json()["hosted"] is True
+    assert "ASL Bridge" in c.get("/").text
+    for method, path in [("post", "/api/training/train"), ("delete", "/api/sessions"), ("delete", "/api/conversation/memory"),
+                         ("delete", "/api/training/samples")]:
+        assert getattr(c, method)(path).status_code == 403, path

@@ -1,8 +1,14 @@
 **/node_modules
 **/.venv
 **/__pycache__
+**/.DS_Store
+.git
 backend/data
 backend/assets/mediapipe/*.task
+backend/assets/sign_model
+backend/assets/fingerspell
+frontend/dist
+frontend/test-results
+runs
 data
-frontend
 .env

@@ -21,6 +21,12 @@ log = logging.getLogger(__name__)
 GREET = "greet"  # queued first on a conversation socket: the agent opens the call
 
 
+def not_hosted(request: Request) -> None:
+    """Endpoints that change what everyone gets (training, deleting all data) are off when the app is hosted for others."""
+    if svc(request).settings.hosted:
+        raise HTTPException(403, "This is off on the hosted demo.")
+
+
 def svc(request: Request):
     return request.app.state.service
 
@@ -46,6 +52,7 @@ def system(request: Request):
         "limits": {"max_upload_mb": st.max_upload_mb, "max_video_seconds": st.max_video_seconds,
                    "agent_max_iterations": st.agent_max_iterations, "agent_max_recognition_runs": st.agent_max_recognition_runs},
         "privacy": {"raw_media_retained_by_default": False, "vision_runs_locally": True},
+        "hosted": st.hosted,
     }
 
 
@@ -62,6 +69,7 @@ def list_sessions(request: Request):
 
 @router.delete("/conversation/memory", status_code=204)
 def forget_conversations(request: Request):
+    not_hosted(request)
     """The agent forgets everything it remembered from earlier calls."""
     svc(request).forget_conversations()
 
@@ -82,6 +90,7 @@ def set_spelled_words(request: Request, body: dict = Body(...)) -> dict:
 
 @router.delete("/sessions")
 def delete_all_sessions(request: Request):
+    not_hosted(request)
     return svc(request).delete_all()
 
 
@@ -136,16 +145,19 @@ def training_counts(request: Request):
 @router.post("/training/samples", status_code=201)
 async def add_sample(request: Request, file: UploadFile = File(...), label: str = Form(...), signer: str = Form("signer-1"),
                      consent: bool = Form(False)):
+    not_hosted(request)
     return await svc(request).add_training_sample(file, label, signer, consent)
 
 
 @router.delete("/training/samples")
 def delete_samples(request: Request, label: str | None = None):
+    not_hosted(request)
     return {"deleted": svc(request).samples.delete(label=label)}
 
 
 @router.post("/training/train")
 def train(request: Request):
+    not_hosted(request)
     return svc(request).train()
 
 
