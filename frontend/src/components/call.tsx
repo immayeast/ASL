@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { cropRect, type Stamped } from '../hooks/useLiveTranslation'
+import { FULL_VIEW, inFrame, type Stamped, type View } from '../hooks/useLiveTranslation'
 import { pct } from '../lib/format'
 import type { LiveSign } from '../types/api'
 
@@ -25,7 +25,7 @@ export interface Tracked {
 /** Draws everything MediaPipe found in the frame, so the signer can see what the recognizer reads: both hands
  * (dots grow as a fingertip comes toward the camera, from MediaPipe's depth), the arms and shoulders, and the
  * eyebrows, eyes and mouth. Points are normalized to the camera frame, which the <video> shows with object-cover. */
-export function HandOverlay({ points, pose, face, signing, video, crop }: Tracked & { signing: boolean; video: HTMLVideoElement | null; crop?: number }) {
+export function HandOverlay({ points, pose, face, signing, video, view }: Tracked & { signing: boolean; video: HTMLVideoElement | null; view?: View | null }) {
   const ref = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     const c = ref.current
@@ -39,13 +39,25 @@ export function HandOverlay({ points, pose, face, signing, video, crop }: Tracke
     const scale = Math.max(w / vw, h / vh)
     const [dw, dh] = [vw * scale, vh * scale]
     const [ox, oy] = [(w - dw) / 2, (h - dh) / 2]
-    // with a crop, points are fractions of the part of the frame that was sent
-    const r = cropRect(vw, vh, crop)
-    const at = (q: number[]) => [ox + (r.x + q[0] * r.w) * dw, oy + q[1] * dh]
-    if (r.w < 1) {  // dim what the camera sees but the recognizer does not, so the signer knows where to stay
-      ctx.fillStyle = 'rgba(0,0,0,0.45)'
-      ctx.fillRect(0, 0, ox + r.x * dw, h)
-      ctx.fillRect(ox + (r.x + r.w) * dw, 0, w - (ox + (r.x + r.w) * dw), h)
+    // with a view, points are fractions of the box around the signer that was sent
+    const r = view ?? FULL_VIEW
+    const at = (q: number[]) => {
+      const [x, y] = inFrame(r, q)
+      return [ox + x * dw, oy + y * dh]
+    }
+    if (r.w < 1 || r.h < 1) {  // softly dim what the recognizer does not see, so the signer sees the frame around them
+      const [bx, by, bw, bh] = [ox + r.x * dw, oy + r.y * dh, r.w * dw, r.h * dh]
+      const box = () => (typeof ctx.roundRect === 'function' ? ctx.roundRect(bx, by, bw, bh, 24) : ctx.rect(bx, by, bw, bh))
+      ctx.beginPath()
+      ctx.rect(0, 0, w, h)
+      box()
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'
+      ctx.fill('evenodd')
+      ctx.beginPath()
+      box()
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)'
+      ctx.lineWidth = 2
+      ctx.stroke()
     }
     const line = (a?: number[], b?: number[]) => {
       if (!a || !b) return
@@ -83,7 +95,7 @@ export function HandOverlay({ points, pose, face, signing, video, crop }: Tracke
         ctx.fill()
       })
     })
-  }, [points, pose, face, signing, video, crop])
+  }, [points, pose, face, signing, video, view])
   return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" style={{ transform: 'scaleX(-1)' }} />
 }
 

@@ -142,8 +142,10 @@ export function useConversation({ speak, voice }: { speak: (text: string) => voi
   }, [])
 
   // 640-pixel frames: hands further from the camera are still found and their fingers resolved
-  // a tall crop around the signer, the shape of the videos the sign and spelling models learned from
-  const live = useLiveTranslation({ path: '/api/conversation', crop: CALL_CROP, speechMode: 'off', speak, onAnyMessage })
+  // a tall box that follows the signer, the shape of the videos the sign and spelling models learned from;
+  // ?frame=whole sends the whole camera frame instead, to compare (scripts/check_spelling.py)
+  const crop = new URLSearchParams(window.location.search).get('frame') === 'whole' ? undefined : CALL_CROP
+  const live = useLiveTranslation({ path: '/api/conversation', crop, speechMode: 'off', speak, onAnyMessage })
   const { send, clear: clearLive } = live
   const settingsRef = useRef({ mode: conv.replyMode, learn: conv.learn })
   useEffect(() => {
