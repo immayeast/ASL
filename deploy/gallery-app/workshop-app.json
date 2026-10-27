@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "workshop.app.v1",
+  "slug": "local-aabe0441-4be5-49eb-9bed-3278ebdf386e",
+  "title": "ASL Bridge",
+  "description": "A video-call agent that reads American Sign Language from your camera and answers in captions, speech or signs. Open the live call, or chat with the guide.",
+  "runtime": {
+    "languages": [
+      "python312"
+    ],
+    "profile": "standard",
+    "build": [
+      "python3.12",
+      "-m",
+      "py_compile",
+      "app.py"
+    ],
+    "start": [
+      "python3.12",
+      "app.py"
+    ],
+    "port": 8080,
+    "healthPath": "/healthz"
+  },
+  "instructions": "Press \"Open the live video call\", allow your camera, press Start conversation and sign (for example HELLO, NAME, WHAT), then lower your hands. Or ask the guide here about the project or how to sign a word.",
+  "inference": {
+    "mode": "selectable",
+    "models": [
+      "deepseek/deepseek-v4.1-flash",
+      "openai/gpt-6-luna",
+      "z-ai/glm-5.3-flash",
+      "anthropic/claude-haiku-5.5"
+    ],
+    "defaultModel": "openai/gpt-6-luna",
+    "defaultProfile": "luna-auto",
+    "estimatedUsdPerVisit": {
+      "low": 0,
+      "high": 0.1
+    },
+    "estimateBasis": "Illustrative; portal limits apply."
+  },
+  "network": {
+    "classServices": [],
+    "publicHttpsDomains": [],
+    "publicWeb": false
+  },
+  "storage": {
+    "visitorMiB": 0,
+    "schema": "chat.v1"
+  },
+  "integrations": []
+}
