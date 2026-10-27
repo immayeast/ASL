@@ -182,11 +182,11 @@ describe('conversation page', () => {
     await user.click(within(call).getByRole('button', { name: 'Fingerspell' }))
     expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: true })
     ws.push({ type: 'spelling', on: true, text: 'sa', target: null })
-    expect(within(call).getByText('SA')).toBeInTheDocument()
+    expect(within(call).getByLabelText('Letters so far: SA')).toBeInTheDocument()
     await user.click(within(call).getByRole('button', { name: 'Done' }))
     expect(ws.sentOfType('spell').at(-1)).toEqual({ type: 'spell', on: false })
     ws.push({ type: 'spelling', on: false, text: 'sam', confidence: 0.8, target: null })
-    expect(within(call).queryByText('SA')).toBeNull()
+    expect(within(call).queryByLabelText('Letters so far: SA')).toBeNull()
 
 
     await user.click(within(call).getByRole('button', { name: 'Conversation' }))
