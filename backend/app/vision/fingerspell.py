@@ -178,6 +178,64 @@ def edit_distance(a: str, b: str) -> int:
     return row[-1]
 
 
+# A double letter (the two K's of "kikki") is signed by holding the handshape and sliding it a little to the side or
+# bouncing it. The reader rarely puts the pause between them that CTC needs, so it reads one K; a held letter whose
+# wrist slides or bounces this far (in shoulder widths) while the reader stays on it is read twice, when the reader
+# finds the double nearly as likely (DOUBLE_NATS).
+DOUBLE_MOVE = 0.12
+DOUBLE_MIN_FRAMES = 4
+DOUBLE_NATS = 6.0
+
+
+def letter_runs(logits: np.ndarray) -> list[tuple[int, int, int]]:
+    """The best path's letters as (class, first frame, last frame + 1): one per letter greedy_decode keeps."""
+    best = logits.argmax(-1)
+    runs, prev = [], 0
+    for t, k in enumerate(best):
+        if k != 0 and k == prev and runs:
+            runs[-1] = (k, runs[-1][1], t + 1)
+        elif k != 0:
+            runs.append((int(k), t, t + 1))
+        prev = k
+    return runs
+
+
+def held_move(where: np.ndarray, t0: int, t1: int) -> float:
+    """How far the wrist slid sideways or bounced (down and back up) while one letter was held. A hand dropping to
+    rest after the last letter goes down without coming back, so it does not count as a bounce."""
+    w = where[t0:t1]
+    w = w[np.isfinite(w).all(axis=1) & (np.abs(w).sum(axis=1) > 0)]
+    if len(w) < 2:
+        return 0.0
+    y = w[:, 1]
+    bounce = np.ptp(y) - abs(float(y[-1] - y[0]))
+    return float(max(np.ptp(w[:, 0]), bounce))
+
+
+def double_letters(logits: np.ndarray, chars: list[str], text: str, where: np.ndarray) -> tuple[str, list[dict]]:
+    """`text` with each held letter that slid or bounced read twice (see DOUBLE_MOVE). Returns the text and, for each
+    letter held long enough, how far it moved and how much less likely the reader finds it doubled."""
+    runs = letter_runs(logits)
+    if len(runs) != len(text):
+        return text, []
+    logp = _log_softmax(logits)
+    base = ctc_nll(logp, text, chars)
+    out, checks, extra = list(text), [], 0
+    for i, (_k, t0, t1) in enumerate(runs):
+        if t1 - t0 < DOUBLE_MIN_FRAMES:
+            continue
+        move = held_move(where, t0, t1)
+        doubled = text[: i + 1] + text[i] + text[i + 1:]
+        cost = ctc_nll(logp, doubled, chars) - base
+        take = move >= DOUBLE_MOVE and cost <= DOUBLE_NATS
+        checks.append({"letter": text[i], "at": i, "frames": t1 - t0, "move": round(move, 3), "extra_nats": round(cost, 2),
+                       "doubled": take})
+        if take:
+            out.insert(i + 1 + extra, text[i])
+            extra += 1
+    return "".join(out), checks
+
+
 SNAP_NATS = 4.0  # a known word may be this much less likely than the plain reading and still be taken
 
 
@@ -276,5 +334,6 @@ class FingerspellReader:
         x = features(raw)[None]
         (logits,) = sess.run(None, {"x": x})
         text, conf = greedy_decode(logits[0], meta["chars"])
+        text, _ = double_letters(logits[0], meta["chars"], text, x[0, :, 42:44])
         known, _ = snap_to_known(logits[0], meta["chars"], text, words or [])
         return (known, conf) if known else (text, conf)

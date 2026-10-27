@@ -100,3 +100,25 @@ def test_ctc_likelihood_and_known_words_fix_a_dropped_double_letter(tmp_path):
     assert words.list() == [] and words.set(["Kikki", " kikki", "x", "New York!"]) == ["kikki", "new york"]
     words.add("Sam")
     assert words.list() == ["kikki", "new york", "sam"]
+
+
+def test_a_held_letter_that_slides_is_read_twice_but_one_that_drops_to_rest_is_not():
+    from app.vision.fingerspell import double_letters, greedy_decode
+
+    chars = list("abcdefghijklmnopqrstuvwxyz")
+    k, i = chars.index("k") + 1, chars.index("i") + 1
+    path = [k, k, 0, i, i, 0, k, k, k, k, k, k, 0, i, i, 0]  # "kiki": one long K in the middle
+    logits = np.full((len(path), 27), -2.0, dtype=np.float32)
+    for t, c in enumerate(path):
+        logits[t, c] = 3.0
+    logits[9, 0] = 2.0  # the reader half-sees the pause between the two K's
+    text, _ = greedy_decode(logits, chars)
+    still = np.tile([[0.5, 0.8]], (len(path), 1)).astype(np.float32)
+    assert double_letters(logits, chars, text, still)[0] == "kiki"  # held in place: one K
+    slide = still.copy()
+    slide[6:12, 0] += np.linspace(0, 0.3, 6)  # slid sideways while holding K
+    got, checks = double_letters(logits, chars, text, slide)
+    assert got == "kikki" and [c["doubled"] for c in checks] == [True]
+    drop = still.copy()
+    drop[6:12, 1] += np.linspace(0, 0.5, 6)  # going straight down is not a bounce
+    assert double_letters(logits, chars, text, drop)[0] == "kiki"
