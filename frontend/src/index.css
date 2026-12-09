@@ -26,3 +26,12 @@ body { font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiase
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Live call: a recognized sign rises from the bottom of the video and fades out */
+.float-word { animation: float-word 4500ms ease-out both; }
+@keyframes float-word {
+  0% { opacity: 0; transform: translateY(24px) scale(0.92); }
+  8% { opacity: 1; transform: translateY(0) scale(1); }
+  75% { opacity: 1; transform: translateY(-36px); }
+  100% { opacity: 0; transform: translateY(-64px); }
+}

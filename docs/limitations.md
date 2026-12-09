@@ -38,6 +38,58 @@
   tested with mocked providers only in this repository (no live key was available).
 - Novelty detection is a nearest-neighbour heuristic, not a guarantee that out-of-vocabulary signs are caught.
 
+## Live translation
+
+- Sign boundaries come from movement and pauses, not from a model of signing. A long segment is split in two at its
+  slowest point when the halves read as two different signs more confidently than the whole, which catches some
+  back-to-back signs (both signs of a joined WLASL pair: 36%, against 74% for a sign on its own) but also splits
+  about one single sign in ten. Signs with a short pause or hold between them are still read best.
+- Eyebrow questions (raised: yes/no, lowered: wh-) are measured against the signer's usual brows in the same call,
+  from face landmarks only while the hands are up. The thresholds were set on synthetic faces, not on Deaf signers;
+  surprise or concentration can look like a question.
+- The fingerspelling reader is trained on Kaggle's phone-camera landmarks at 30 frames per second; the app sends
+  about 12, so fast spelling loses letters. Its validation error rate (CER) is printed by the trainer.
+  Transition movements between signs are part of each live segment, so a classifier trained only on tightly trimmed
+  clips can do worse live than on uploads. Training on the Teach page records the same kind of movement and avoids
+  most of that gap.
+- The segmentation thresholds were tuned on synthetic streams and on one real clip of resting hands, not on Deaf
+  signers. They will need tuning with real signing.
+- The LLM sentence can still word things in a way the signer did not mean. The glosses it was built from are always
+  shown next to it, and signs it picked from context are flagged.
+- Frames go to the ASL Conversation Agent server (not a third party). On a slow CPU fewer frames per second are processed, which
+  lowers accuracy for fast signs.
+
+## Pretrained sign model
+
+- It knows 250 signs, chosen for a children's vocabulary app (many animals, toys and household words), and is right
+  about three times in four on new signers in its author's evaluation; on WLASL videos it was not trained on, 55%.
+  Through this app's own live path on 124 WLASL clips it scored 46% top-1 / 69% top-5 on whole clips and 43% top-1
+  when the online segmenter has to find the sign ([evaluation/results/wlasl-sign-model.md](../evaluation/results/wlasl-sign-model.md)).
+  Fingerspelling, names and numbers are not recognized.
+- Its scores are not calibrated on this app's own data. The agent treats them as evidence, not truth.
+- Uploads (the Interpret page) do not compute lip points, which the model was trained with; it copes (lip points
+  were dropped during its training augmentation) but is much less accurate there: 26% top-1 on the same clips.
+
+## Our own sign model
+
+- Trained on ASL Citizen, it scored 83% top-1 and 95% top-5 over 366 signs on 11 signers it never saw, against 59% /
+  77% for the published model on the same clips ([evaluation/results/asl-citizen-body-model.md](../evaluation/results/asl-citizen-body-model.md)).
+  Those are isolated, centred webcam clips; continuous signing in a live conversation has not been measured yet.
+- The live segmenter's settings were tuned on WLASL clips; continuous webcam signing may need different pauses.
+- Learning from corrections adjusts candidate scores right away, but the model itself only improves after
+  retraining with the saved clips. A handful of fixes per sign is not enough to learn a brand-new sign well.
+
+## Conversation
+
+- The agent understands only what the recognizer can read: a small vocabulary of isolated signs, with pauses.
+  The LLM fills in grammar from telegraphic glosses, so its reading can be wrong; the glosses behind each turn
+  are shown in the chat panel.
+- ASL replies are a gloss of vocabulary signs plus fingerspelling. They are not fluent ASL: no grammar from space,
+  facial expression or movement modulation, and the reference recordings show hands and arms only. A sign without
+  a reference recording is shown as text, not signed. Fingerspelling shows letters, not handshapes.
+- Conversation memory lasts for one call and is not stored.
+- With no LLM the replies come from a small phrase table and are generic.
+
 ## Evaluation
 
 - The included numbers come from a **synthetic landmark benchmark** (procedural, non-linguistic prototypes). They
@@ -57,6 +109,8 @@
 1. Train and evaluate on ASL Citizen or WLASL with a signer-independent split, and report per-sign confusion.
 2. Add face and mouth landmarks, and a temporal model (GRU or transformer) over the landmark sequence.
 3. Co-design the vocabulary, feedback flow and clarification UX with Deaf signers and interpreters.
-4. Continuous signing: segmentation of sign boundaries and a language model over sign sequences.
-5. Active learning: turn confirmed clarifications and corrections into consented training samples.
+4. Continuous signing: a learned sign-boundary model (instead of the pause heuristic in live mode) and a sequence
+   model over glosses.
+5. Active learning: corrections already become training clips; next is retraining in the background and
+   measuring how much a signer's own clips help.
 6. Compare rule and LLM planners on the same benchmark, including cost and latency.

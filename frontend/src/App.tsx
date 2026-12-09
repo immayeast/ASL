@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react'
 import { useSystem } from './hooks/useSystem'
 import { AboutPage } from './pages/AboutPage'
+import { ConversationPage } from './pages/ConversationPage'
 import { EvaluationPage } from './pages/EvaluationPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { InterpretPage } from './pages/InterpretPage'
+import { LivePage } from './pages/LivePage'
 import { TeachPage } from './pages/TeachPage'
 
+// Only the conversation is in the menu for now; the other pages still open by address (#/live, #/interpret, ...).
 const ROUTES = [
-  { path: '/', label: 'Interpret' },
-  { path: '/history', label: 'History' },
-  { path: '/evaluation', label: 'Evaluation' },
-  { path: '/teach', label: 'Teach' },
-  { path: '/about', label: 'About & limitations' },
+  { path: '/', label: 'Talk', menu: true },
+  { path: '/live', label: 'Live captions', menu: false },
+  { path: '/interpret', label: 'Interpret a clip', menu: false },
+  { path: '/history', label: 'History', menu: false },
+  { path: '/evaluation', label: 'Evaluation', menu: false },
+  { path: '/teach', label: 'Teach', menu: false },
+  { path: '/about', label: 'About & limitations', menu: false },
 ] as const
 
 function useHashRoute() {
@@ -30,7 +35,7 @@ export default function App() {
   const { system, error, refresh } = useSystem()
   const current = ROUTES.find((r) => r.path === route) ?? ROUTES[0]
   useEffect(() => {
-    document.title = `${current.label} · ASL Bridge`
+    document.title = `${current.label} · ASL Conversation Agent`
   }, [current])
   return (
     <div className="min-h-screen">
@@ -43,11 +48,11 @@ export default function App() {
             <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-lg bg-ink text-sm text-white">
               ⟷
             </span>
-            ASL Bridge
+            ASL Conversation Agent
           </a>
           <nav aria-label="Main">
             <ul className="flex flex-wrap gap-1 text-sm">
-              {ROUTES.map((r) => (
+              {ROUTES.filter((r) => r.menu || r.path === current.path).map((r) => (
                 <li key={r.path}>
                   <a
                     href={`#${r.path}`}
@@ -69,7 +74,9 @@ export default function App() {
             {error}
           </p>
         )}
-        {current.path === '/' && <InterpretPage system={system} />}
+        {current.path === '/' && <ConversationPage />}
+        {current.path === '/interpret' && <InterpretPage system={system} />}
+        {current.path === '/live' && <LivePage />}
         {current.path === '/history' && <HistoryPage />}
         {current.path === '/evaluation' && <EvaluationPage />}
         {current.path === '/teach' && <TeachPage system={system} onTrained={refresh} />}

@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .api.routes import router
 from .config import BACKEND_DIR, REPO_DIR, Settings, get_settings
@@ -41,9 +42,10 @@ def create_app(settings: Settings | None = None, service: InterpretationService 
     load_dotenv(REPO_DIR / ".env")
     load_dotenv(BACKEND_DIR / ".env")
     settings = settings or get_settings()
-    app = FastAPI(title="ASL Bridge API", version="0.1.0")
+    app = FastAPI(title="ASL Conversation Agent API", version="0.1.0")
     app.state.service = service or InterpretationService(settings)
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
+                       allow_origin_regex=settings.cors_origin_regex or None,
                        allow_methods=["*"], allow_headers=["*"])
 
     def err(status: int, code: str, message: str):
@@ -66,6 +68,8 @@ def create_app(settings: Settings | None = None, service: InterpretationService 
         return err(422, "training_error", str(e))
 
     app.include_router(router)
+    if settings.static_dir and (settings.static_dir / "index.html").exists():
+        app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="frontend")  # after /api
     return app
 
 

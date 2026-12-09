@@ -13,7 +13,9 @@ import joblib
 import numpy as np
 
 from ..agent.controller import AgentController
+from ..agent.conversation import ConversationAgent
 from ..agent.planner import LLMPlanner, RulePlanner
+from ..agent.signing import SignLibrary, extend_vocabulary
 from ..agent.state import AgentState, Budget
 from ..agent.tools.core import RunContext, build_registry
 from ..config import Settings
@@ -26,9 +28,13 @@ from ..models.schemas import ClarificationIn, FeedbackIn, SessionStatus, utcnow
 from ..vision import features as F
 from ..vision import preprocess as P
 from ..vision.features import InsufficientLandmarks
+from ..vision.fingerspell import FingerspellReader, SpelledWords
 from ..vision.recognizer import MODEL_FILE, build_recognizers, load_demo_scenarios, load_vocabulary
 from ..vision.training import Sample, train_bundle
 from . import media_service
+from .conversation import ConversationSession
+from .learning import PersonalLearning
+from .live import LiveTranslator
 
 log = logging.getLogger(__name__)
 
@@ -56,10 +62,19 @@ class InterpretationService:
         self.executor = ToolExecutor(self.registry, settings.tool_timeout_s)
         self.vocab = load_vocabulary(str(settings.vocabulary_path))
         self.provider = build_provider(settings)
+        self.conversation_provider = build_provider(settings, conversation=True)
         self._threads: dict[str, threading.Thread] = {}
         self._run_slots = threading.Semaphore(2)
         self._lock = threading.Lock()
         self.recognizer_factory = build_recognizers  # overridable in tests
+        self.landmarker_factory = None  # overridable in tests (live frames without MediaPipe)
+        self._live_slots = threading.BoundedSemaphore(settings.live_max_sessions)
+        self.sign_library = SignLibrary(settings.sign_refs_dir)
+        self.fingerspell = FingerspellReader(settings.assets_dir)
+        self.spelled_words = SpelledWords(settings.data_dir / "spelled_words.json")
+        from ..vision.sign_model import STORED_POINTS
+
+        self.learning = PersonalLearning(settings.personal_dir, STORED_POINTS) if settings.learn_from_corrections else None
 
     # ------------------------------------------------------------------ helpers
     def planner(self):
@@ -248,6 +263,43 @@ class InterpretationService:
                     justification="stored for evaluation only; never used for automatic retraining")
         self.sessions.update(sid, state=state.model_dump(mode="json"))
         return self.get(sid)
+
+    # ------------------------------------------------------------------ live translation
+    def open_live(self) -> LiveTranslator | None:
+        """A translator for one live stream, or None when the concurrent-stream limit is reached.
+        Callers must pass it to :meth:`close_live` when the stream ends."""
+        if not self._live_slots.acquire(blocking=False):
+            return None
+        try:
+            return LiveTranslator(self.settings, self.vocab, self.recognizer_factory(self.settings, None), self.provider,
+                                  landmarker_factory=self.landmarker_factory)
+        except Exception:
+            self._live_slots.release()
+            raise
+
+    def open_conversation(self) -> ConversationSession | None:
+        """A signed conversation with the agent: a live translator plus a conversation agent with its own memory.
+        Shares the live-stream limit; callers must pass it to :meth:`close_live` when the stream ends."""
+        tr = self.open_live()
+        if tr is None:
+            return None
+        rec = tr.recognizers.get(tr.method) if tr.method == "sign_transformer" else None
+        vocab = extend_vocabulary(self.vocab, rec.label_pairs) if rec is not None else self.vocab
+        agent = ConversationAgent(vocab, self.conversation_provider, max_steps=self.settings.conversation_max_steps,
+                                  memory_path=self.settings.conversation_memory_path if self.settings.conversation_memory else None,
+                                  accuracy=getattr(rec, "test_accuracy", None))
+        return ConversationSession(tr, agent, self.sign_library, self.learning, self.fingerspell, self.spelled_words)
+
+    def forget_conversations(self) -> None:
+        """Delete what the conversation agent remembers between calls."""
+        self.settings.conversation_memory_path.unlink(missing_ok=True)
+
+    def close_live(self, tr: LiveTranslator | ConversationSession) -> None:
+        try:
+            tr.close()
+        finally:
+            self._live_slots.release()
+            log.info("live stream ended: %s", tr.stats, extra={"session_id": tr.session_id})
 
     # ------------------------------------------------------------------ status & evaluation
     def recognizer_status(self) -> dict:

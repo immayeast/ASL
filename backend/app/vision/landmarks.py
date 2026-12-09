@@ -22,6 +22,7 @@ os.environ.setdefault("GLOG_minloglevel", "2")  # silence MediaPipe's C++ info/w
 HAND_MODEL = "hand_landmarker.task"
 POSE_MODEL = "pose_landmarker_lite.task"
 GESTURE_MODEL = "gesture_recognizer.task"
+FACE_MODEL = "face_landmarker.task"
 
 _lock = threading.Lock()  # MediaPipe graphs are created per call; serialize to bound CPU use
 

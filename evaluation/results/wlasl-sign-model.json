@@ -1,0 +1,2865 @@
+{
+ "summary": {
+  "clips": 124,
+  "signs": 114,
+  "skipped": 1862,
+  "fps": 15.0,
+  "whole_top1": 0.4596774193548387,
+  "whole_top5": 0.6935483870967742,
+  "no_lips_top1": 0.25806451612903225,
+  "no_lips_top5": 0.5,
+  "live_top1": 0.4274193548387097,
+  "live_top5": 0.5806451612903226,
+  "live_one_segment": 0.9354838709677419,
+  "landmarks_ms_median": 44.02486999970279,
+  "model_ms_median": 2.02741649991367,
+  "model_file_mb": 5.19
+ },
+ "clips": [
+  {
+   "id": "07068",
+   "sign": "book",
+   "signer": 36,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "boat",
+    "p": 0.367
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.443
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "17710",
+   "sign": "drink",
+   "signer": 36,
+   "frames": 35,
+   "whole": {
+    "rank": null,
+    "top": "person",
+    "p": 0.319
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "person",
+    "p": 0.801
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "05727",
+   "sign": "before",
+   "signer": 38,
+   "frames": 44,
+   "whole": {
+    "rank": null,
+    "top": "animal",
+    "p": 0.644
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "animal",
+    "p": 0.644
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "09849",
+   "sign": "chair",
+   "signer": 38,
+   "frames": 41,
+   "whole": {
+    "rank": 3,
+    "top": "frog",
+    "p": 0.621
+   },
+   "no_lips": {
+    "rank": 3,
+    "top": "frog",
+    "p": 0.621
+   },
+   "live": {
+    "segments": 1,
+    "rank": 3,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "24941",
+   "sign": "go",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 1,
+    "top": "go",
+    "p": 0.946
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "penny",
+    "p": 0.233
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "63226",
+   "sign": "who",
+   "signer": 36,
+   "frames": 34,
+   "whole": {
+    "rank": 1,
+    "top": "who",
+    "p": 0.658
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "cheek",
+    "p": 0.925
+   },
+   "live": {
+    "segments": 0,
+    "rank": null,
+    "statuses": []
+   }
+  },
+  {
+   "id": "21870",
+   "sign": "fine",
+   "signer": 38,
+   "frames": 33,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.484
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "noisy",
+    "p": 0.485
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "21871",
+   "sign": "fine",
+   "signer": 36,
+   "frames": 40,
+   "whole": {
+    "rank": 1,
+    "top": "fine",
+    "p": 0.77
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "dad",
+    "p": 0.187
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "38525",
+   "sign": "no",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 2,
+    "top": "duck",
+    "p": 0.824
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "jump",
+    "p": 0.129
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "64281",
+   "sign": "yes",
+   "signer": 36,
+   "frames": 36,
+   "whole": {
+    "rank": 4,
+    "top": "backyard",
+    "p": 0.299
+   },
+   "no_lips": {
+    "rank": 3,
+    "top": "drop",
+    "p": 0.449
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "01987",
+   "sign": "all",
+   "signer": 38,
+   "frames": 38,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.193
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "bedroom",
+    "p": 0.241
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "06472",
+   "sign": "black",
+   "signer": 36,
+   "frames": 46,
+   "whole": {
+    "rank": 1,
+    "top": "black",
+    "p": 0.956
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "black",
+    "p": 0.874
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "21942",
+   "sign": "finish",
+   "signer": 36,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "blue",
+    "p": 0.822
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "blue",
+    "p": 0.489
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "28108",
+   "sign": "hot",
+   "signer": 36,
+   "frames": 35,
+   "whole": {
+    "rank": 4,
+    "top": "quiet",
+    "p": 0.486
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "flag",
+    "p": 0.359
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "33267",
+   "sign": "like",
+   "signer": 38,
+   "frames": 38,
+   "whole": {
+    "rank": null,
+    "top": "old",
+    "p": 0.126
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "old",
+    "p": 0.126
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "34824",
+   "sign": "many",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": 5,
+    "top": "boat",
+    "p": 0.286
+   },
+   "no_lips": {
+    "rank": 5,
+    "top": "morning",
+    "p": 0.259
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "40116",
+   "sign": "orange",
+   "signer": 36,
+   "frames": 40,
+   "whole": {
+    "rank": 1,
+    "top": "orange",
+    "p": 0.856
+   },
+   "no_lips": {
+    "rank": 3,
+    "top": "loud",
+    "p": 0.507
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "56556",
+   "sign": "table",
+   "signer": 38,
+   "frames": 36,
+   "whole": {
+    "rank": 3,
+    "top": "police",
+    "p": 0.515
+   },
+   "no_lips": {
+    "rank": 3,
+    "top": "police",
+    "p": 0.515
+   },
+   "live": {
+    "segments": 1,
+    "rank": 3,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "05630",
+   "sign": "bed",
+   "signer": 38,
+   "frames": 44,
+   "whole": {
+    "rank": 2,
+    "top": "person",
+    "p": 0.259
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "person",
+    "p": 0.566
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "06833",
+   "sign": "blue",
+   "signer": 36,
+   "frames": 35,
+   "whole": {
+    "rank": 1,
+    "top": "blue",
+    "p": 0.535
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.298
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "08935",
+   "sign": "can",
+   "signer": 38,
+   "frames": 29,
+   "whole": {
+    "rank": null,
+    "top": "jacket",
+    "p": 0.329
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "jacket",
+    "p": 0.329
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "17085",
+   "sign": "dog",
+   "signer": 36,
+   "frames": 39,
+   "whole": {
+    "rank": null,
+    "top": "jacket",
+    "p": 0.604
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "fast",
+    "p": 0.239
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "17086",
+   "sign": "dog",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "red",
+    "p": 0.592
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "every",
+    "p": 0.249
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "22115",
+   "sign": "fish",
+   "signer": 38,
+   "frames": 31,
+   "whole": {
+    "rank": null,
+    "top": "cheek",
+    "p": 0.393
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "cheek",
+    "p": 0.393
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "26713",
+   "sign": "hat",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": 1,
+    "top": "hat",
+    "p": 0.951
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "hat",
+    "p": 0.971
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "31749",
+   "sign": "kiss",
+   "signer": 38,
+   "frames": 29,
+   "whole": {
+    "rank": null,
+    "top": "home",
+    "p": 0.265
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "home",
+    "p": 0.265
+   },
+   "live": {
+    "segments": 0,
+    "rank": null,
+    "statuses": []
+   }
+  },
+  {
+   "id": "34733",
+   "sign": "man",
+   "signer": 36,
+   "frames": 44,
+   "whole": {
+    "rank": 1,
+    "top": "man",
+    "p": 0.706
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "brown",
+    "p": 0.71
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "34734",
+   "sign": "man",
+   "signer": 36,
+   "frames": 49,
+   "whole": {
+    "rank": 1,
+    "top": "man",
+    "p": 0.807
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "man",
+    "p": 0.485
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "51057",
+   "sign": "shirt",
+   "signer": 36,
+   "frames": 50,
+   "whole": {
+    "rank": 1,
+    "top": "shirt",
+    "p": 0.83
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "shirt",
+    "p": 0.381
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "51058",
+   "sign": "shirt",
+   "signer": 36,
+   "frames": 48,
+   "whole": {
+    "rank": 5,
+    "top": "jacket",
+    "p": 0.862
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "jacket",
+    "p": 0.81
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "51059",
+   "sign": "shirt",
+   "signer": 36,
+   "frames": 58,
+   "whole": {
+    "rank": 1,
+    "top": "shirt",
+    "p": 0.468
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "brother",
+    "p": 0.195
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "63201",
+   "sign": "white",
+   "signer": 36,
+   "frames": 42,
+   "whole": {
+    "rank": 1,
+    "top": "white",
+    "p": 0.934
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "white",
+    "p": 0.109
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "63202",
+   "sign": "white",
+   "signer": 38,
+   "frames": 36,
+   "whole": {
+    "rank": null,
+    "top": "sad",
+    "p": 0.183
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "sun",
+    "p": 0.105
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "03001",
+   "sign": "apple",
+   "signer": 38,
+   "frames": 46,
+   "whole": {
+    "rank": 1,
+    "top": "apple",
+    "p": 0.988
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "apple",
+    "p": 0.867
+   },
+   "live": {
+    "segments": 2,
+    "rank": 1,
+    "statuses": [
+     "accepted",
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "03002",
+   "sign": "apple",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 1,
+    "top": "apple",
+    "p": 0.647
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "apple",
+    "p": 0.244
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "06332",
+   "sign": "bird",
+   "signer": 36,
+   "frames": 46,
+   "whole": {
+    "rank": 1,
+    "top": "bird",
+    "p": 0.686
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "ear",
+    "p": 0.211
+   },
+   "live": {
+    "segments": 0,
+    "rank": null,
+    "statuses": []
+   }
+  },
+  {
+   "id": "13696",
+   "sign": "cow",
+   "signer": 36,
+   "frames": 43,
+   "whole": {
+    "rank": 1,
+    "top": "cow",
+    "p": 0.932
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "cow",
+    "p": 0.876
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "14623",
+   "sign": "dance",
+   "signer": 38,
+   "frames": 52,
+   "whole": {
+    "rank": null,
+    "top": "bath",
+    "p": 0.103
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "have",
+    "p": 0.417
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "42958",
+   "sign": "pizza",
+   "signer": 38,
+   "frames": 37,
+   "whole": {
+    "rank": 3,
+    "top": "read",
+    "p": 0.53
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.29
+   },
+   "live": {
+    "segments": 2,
+    "rank": 3,
+    "statuses": [
+     "uncertain",
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "42959",
+   "sign": "pizza",
+   "signer": 38,
+   "frames": 52,
+   "whole": {
+    "rank": 1,
+    "top": "pizza",
+    "p": 0.967
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "before",
+    "p": 0.158
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "58497",
+   "sign": "time",
+   "signer": 36,
+   "frames": 57,
+   "whole": {
+    "rank": 1,
+    "top": "time",
+    "p": 0.919
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "time",
+    "p": 0.954
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "07961",
+   "sign": "brown",
+   "signer": 36,
+   "frames": 41,
+   "whole": {
+    "rank": 1,
+    "top": "brown",
+    "p": 0.591
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "brown",
+    "p": 0.376
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "30832",
+   "sign": "jacket",
+   "signer": 38,
+   "frames": 45,
+   "whole": {
+    "rank": 2,
+    "top": "every",
+    "p": 0.483
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "every",
+    "p": 0.483
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "62098",
+   "sign": "wait",
+   "signer": 38,
+   "frames": 42,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.435
+   },
+   "no_lips": {
+    "rank": 5,
+    "top": "sad",
+    "p": 0.623
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "62501",
+   "sign": "water",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 1,
+    "top": "water",
+    "p": 0.739
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "sad",
+    "p": 0.373
+   },
+   "live": {
+    "segments": 0,
+    "rank": null,
+    "statuses": []
+   }
+  },
+  {
+   "id": "64262",
+   "sign": "yellow",
+   "signer": 36,
+   "frames": 38,
+   "whole": {
+    "rank": 1,
+    "top": "yellow",
+    "p": 0.196
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "yellow",
+    "p": 0.819
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "07933",
+   "sign": "brother",
+   "signer": 36,
+   "frames": 40,
+   "whole": {
+    "rank": 1,
+    "top": "brother",
+    "p": 0.942
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "jacket",
+    "p": 0.318
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "09526",
+   "sign": "cat",
+   "signer": 36,
+   "frames": 37,
+   "whole": {
+    "rank": 1,
+    "top": "cat",
+    "p": 0.278
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "hair",
+    "p": 0.698
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "14175",
+   "sign": "cry",
+   "signer": 38,
+   "frames": 25,
+   "whole": {
+    "rank": null,
+    "top": "because",
+    "p": 0.263
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "because",
+    "p": 0.263
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "25686",
+   "sign": "green",
+   "signer": 36,
+   "frames": 40,
+   "whole": {
+    "rank": null,
+    "top": "thirsty",
+    "p": 0.524
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "toy",
+    "p": 0.143
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "26158",
+   "sign": "hair",
+   "signer": 36,
+   "frames": 49,
+   "whole": {
+    "rank": null,
+    "top": "tree",
+    "p": 0.41
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "tree",
+    "p": 0.437
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "26159",
+   "sign": "hair",
+   "signer": 38,
+   "frames": 44,
+   "whole": {
+    "rank": 3,
+    "top": "garbage",
+    "p": 0.771
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "hair",
+    "p": 0.468
+   },
+   "live": {
+    "segments": 1,
+    "rank": 3,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "26766",
+   "sign": "have",
+   "signer": 38,
+   "frames": 24,
+   "whole": {
+    "rank": 3,
+    "top": "bath",
+    "p": 0.588
+   },
+   "no_lips": {
+    "rank": 3,
+    "top": "bath",
+    "p": 0.588
+   },
+   "live": {
+    "segments": 0,
+    "rank": null,
+    "statuses": []
+   }
+  },
+  {
+   "id": "46267",
+   "sign": "read",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "bath",
+    "p": 0.49
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "bath",
+    "p": 0.49
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "46732",
+   "sign": "red",
+   "signer": 36,
+   "frames": 31,
+   "whole": {
+    "rank": 1,
+    "top": "red",
+    "p": 0.922
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "brother",
+    "p": 0.363
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "48509",
+   "sign": "room",
+   "signer": 36,
+   "frames": 37,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.645
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.766
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "51502",
+   "sign": "sick",
+   "signer": 38,
+   "frames": 39,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.195
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "bath",
+    "p": 0.528
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "52857",
+   "sign": "snow",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.917
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.917
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "63281",
+   "sign": "why",
+   "signer": 36,
+   "frames": 37,
+   "whole": {
+    "rank": 1,
+    "top": "why",
+    "p": 0.919
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "why",
+    "p": 0.515
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "64305",
+   "sign": "yesterday",
+   "signer": 38,
+   "frames": 31,
+   "whole": {
+    "rank": 5,
+    "top": "backyard",
+    "p": 0.325
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "backyard",
+    "p": 0.484
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "64306",
+   "sign": "yesterday",
+   "signer": 38,
+   "frames": 33,
+   "whole": {
+    "rank": 1,
+    "top": "yesterday",
+    "p": 0.86
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "yesterday",
+    "p": 0.734
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "04709",
+   "sign": "bad",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 1,
+    "top": "bad",
+    "p": 0.452
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "flag",
+    "p": 0.468
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "14452",
+   "sign": "cute",
+   "signer": 38,
+   "frames": 37,
+   "whole": {
+    "rank": 3,
+    "top": "better",
+    "p": 0.328
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "morning",
+    "p": 0.32
+   },
+   "live": {
+    "segments": 2,
+    "rank": null,
+    "statuses": [
+     "uncertain",
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "22086",
+   "sign": "first",
+   "signer": 38,
+   "frames": 31,
+   "whole": {
+    "rank": 1,
+    "top": "first",
+    "p": 0.213
+   },
+   "no_lips": {
+    "rank": 3,
+    "top": "garbage",
+    "p": 0.111
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "26525",
+   "sign": "happy",
+   "signer": 36,
+   "frames": 28,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.401
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.348
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "27767",
+   "sign": "home",
+   "signer": 36,
+   "frames": 44,
+   "whole": {
+    "rank": 5,
+    "top": "tree",
+    "p": 0.702
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "tree",
+    "p": 0.413
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "39625",
+   "sign": "old",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 1,
+    "top": "old",
+    "p": 0.523
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "old",
+    "p": 0.625
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "07453",
+   "sign": "boy",
+   "signer": 36,
+   "frames": 37,
+   "whole": {
+    "rank": 1,
+    "top": "boy",
+    "p": 0.922
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "radio",
+    "p": 0.386
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "11252",
+   "sign": "close",
+   "signer": 38,
+   "frames": 51,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.332
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.332
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "17821",
+   "sign": "drop",
+   "signer": 38,
+   "frames": 29,
+   "whole": {
+    "rank": null,
+    "top": "before",
+    "p": 0.099
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "before",
+    "p": 0.099
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "24606",
+   "sign": "girl",
+   "signer": 36,
+   "frames": 41,
+   "whole": {
+    "rank": 1,
+    "top": "girl",
+    "p": 0.99
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "jacket",
+    "p": 0.669
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "43217",
+   "sign": "please",
+   "signer": 36,
+   "frames": 39,
+   "whole": {
+    "rank": 2,
+    "top": "hungry",
+    "p": 0.572
+   },
+   "no_lips": {
+    "rank": 5,
+    "top": "beside",
+    "p": 0.635
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "63082",
+   "sign": "where",
+   "signer": 36,
+   "frames": 33,
+   "whole": {
+    "rank": 3,
+    "top": "quiet",
+    "p": 0.199
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "up",
+    "p": 0.4
+   },
+   "live": {
+    "segments": 1,
+    "rank": 3,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "02585",
+   "sign": "animal",
+   "signer": 36,
+   "frames": 39,
+   "whole": {
+    "rank": 1,
+    "top": "animal",
+    "p": 0.946
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "bath",
+    "p": 0.331
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "05276",
+   "sign": "bath",
+   "signer": 36,
+   "frames": 45,
+   "whole": {
+    "rank": 1,
+    "top": "bath",
+    "p": 0.485
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "bath",
+    "p": 0.688
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "22549",
+   "sign": "flower",
+   "signer": 36,
+   "frames": 36,
+   "whole": {
+    "rank": 1,
+    "top": "flower",
+    "p": 0.946
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "sun",
+    "p": 0.578
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "36046",
+   "sign": "milk",
+   "signer": 36,
+   "frames": 38,
+   "whole": {
+    "rank": 3,
+    "top": "car",
+    "p": 0.214
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "fast",
+    "p": 0.858
+   },
+   "live": {
+    "segments": 1,
+    "rank": 3,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "36781",
+   "sign": "moon",
+   "signer": 38,
+   "frames": 38,
+   "whole": {
+    "rank": 1,
+    "top": "moon",
+    "p": 0.881
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "moon",
+    "p": 0.397
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "38858",
+   "sign": "not",
+   "signer": 36,
+   "frames": 32,
+   "whole": {
+    "rank": 1,
+    "top": "not",
+    "p": 0.931
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "brother",
+    "p": 0.288
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "48972",
+   "sign": "sad",
+   "signer": 36,
+   "frames": 38,
+   "whole": {
+    "rank": 2,
+    "top": "morning",
+    "p": 0.675
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "lion",
+    "p": 0.302
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "49654",
+   "sign": "scissors",
+   "signer": 38,
+   "frames": 33,
+   "whole": {
+    "rank": 2,
+    "top": "cut",
+    "p": 0.672
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "face",
+    "p": 0.47
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "52316",
+   "sign": "sleep",
+   "signer": 38,
+   "frames": 37,
+   "whole": {
+    "rank": 4,
+    "top": "sleepy",
+    "p": 0.438
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "sleepy",
+    "p": 0.167
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "09235",
+   "sign": "car",
+   "signer": 36,
+   "frames": 44,
+   "whole": {
+    "rank": 5,
+    "top": "old",
+    "p": 0.441
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "car",
+    "p": 0.774
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "16405",
+   "sign": "dirty",
+   "signer": 36,
+   "frames": 35,
+   "whole": {
+    "rank": 1,
+    "top": "dirty",
+    "p": 0.922
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "child",
+    "p": 0.318
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "17429",
+   "sign": "down",
+   "signer": 36,
+   "frames": 38,
+   "whole": {
+    "rank": null,
+    "top": "haveto",
+    "p": 0.812
+   },
+   "no_lips": {
+    "rank": 5,
+    "top": "time",
+    "p": 0.131
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "18771",
+   "sign": "elephant",
+   "signer": 36,
+   "frames": 53,
+   "whole": {
+    "rank": 1,
+    "top": "elephant",
+    "p": 0.839
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "lion",
+    "p": 0.627
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "21168",
+   "sign": "fast",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": 1,
+    "top": "fast",
+    "p": 0.791
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "fast",
+    "p": 0.869
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "21853",
+   "sign": "find",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "blue",
+    "p": 0.271
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "up",
+    "p": 0.652
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "36858",
+   "sign": "morning",
+   "signer": 36,
+   "frames": 40,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.161
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.416
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "45758",
+   "sign": "quiet",
+   "signer": 38,
+   "frames": 39,
+   "whole": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.256
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.256
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "45994",
+   "sign": "rain",
+   "signer": 38,
+   "frames": 39,
+   "whole": {
+    "rank": null,
+    "top": "bed",
+    "p": 0.599
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "tree",
+    "p": 0.108
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "58445",
+   "sign": "tiger",
+   "signer": 36,
+   "frames": 38,
+   "whole": {
+    "rank": 1,
+    "top": "tiger",
+    "p": 0.852
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "tiger",
+    "p": 0.957
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "58806",
+   "sign": "tomorrow",
+   "signer": 38,
+   "frames": 39,
+   "whole": {
+    "rank": 2,
+    "top": "jacket",
+    "p": 0.548
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "jacket",
+    "p": 0.694
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "59547",
+   "sign": "tree",
+   "signer": 36,
+   "frames": 35,
+   "whole": {
+    "rank": null,
+    "top": "quiet",
+    "p": 0.281
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "shirt",
+    "p": 0.166
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "60457",
+   "sign": "uncle",
+   "signer": 36,
+   "frames": 48,
+   "whole": {
+    "rank": 1,
+    "top": "uncle",
+    "p": 0.884
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "uncle",
+    "p": 0.68
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "01419",
+   "sign": "after",
+   "signer": 38,
+   "frames": 38,
+   "whole": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.768
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "night",
+    "p": 0.282
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "04169",
+   "sign": "aunt",
+   "signer": 36,
+   "frames": 49,
+   "whole": {
+    "rank": 1,
+    "top": "aunt",
+    "p": 0.488
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "aunt",
+    "p": 0.51
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "05653",
+   "sign": "bedroom",
+   "signer": 38,
+   "frames": 39,
+   "whole": {
+    "rank": 1,
+    "top": "bedroom",
+    "p": 0.98
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.408
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "09307",
+   "sign": "carrot",
+   "signer": 38,
+   "frames": 25,
+   "whole": {
+    "rank": 1,
+    "top": "carrot",
+    "p": 0.59
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "backyard",
+    "p": 0.285
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "11034",
+   "sign": "clean",
+   "signer": 36,
+   "frames": 37,
+   "whole": {
+    "rank": 2,
+    "top": "beside",
+    "p": 0.081
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "beside",
+    "p": 0.459
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "22744",
+   "sign": "food",
+   "signer": 36,
+   "frames": 32,
+   "whole": {
+    "rank": 1,
+    "top": "food",
+    "p": 0.48
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "hat",
+    "p": 0.454
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "24582",
+   "sign": "giraffe",
+   "signer": 36,
+   "frames": 35,
+   "whole": {
+    "rank": 5,
+    "top": "morning",
+    "p": 0.513
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "morning",
+    "p": 0.363
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "28377",
+   "sign": "hungry",
+   "signer": 38,
+   "frames": 43,
+   "whole": {
+    "rank": null,
+    "top": "bath",
+    "p": 0.325
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "bath",
+    "p": 0.325
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "40465",
+   "sign": "outside",
+   "signer": 36,
+   "frames": 28,
+   "whole": {
+    "rank": null,
+    "top": "zipper",
+    "p": 0.256
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "zipper",
+    "p": 0.264
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "51329",
+   "sign": "shower",
+   "signer": 38,
+   "frames": 31,
+   "whole": {
+    "rank": 1,
+    "top": "shower",
+    "p": 0.772
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "shower",
+    "p": 0.772
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "57671",
+   "sign": "that",
+   "signer": 38,
+   "frames": 30,
+   "whole": {
+    "rank": 1,
+    "top": "that",
+    "p": 0.477
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "that",
+    "p": 0.132
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "58025",
+   "sign": "thirsty",
+   "signer": 38,
+   "frames": 44,
+   "whole": {
+    "rank": 1,
+    "top": "thirsty",
+    "p": 0.78
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "cry",
+    "p": 0.335
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "06930",
+   "sign": "boat",
+   "signer": 36,
+   "frames": 42,
+   "whole": {
+    "rank": 3,
+    "top": "beside",
+    "p": 0.757
+   },
+   "no_lips": {
+    "rank": 4,
+    "top": "beside",
+    "p": 0.653
+   },
+   "live": {
+    "segments": 1,
+    "rank": 3,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "17582",
+   "sign": "drawer",
+   "signer": 38,
+   "frames": 48,
+   "whole": {
+    "rank": 1,
+    "top": "drawer",
+    "p": 0.374
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "drawer",
+    "p": 0.656
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "27995",
+   "sign": "horse",
+   "signer": 36,
+   "frames": 44,
+   "whole": {
+    "rank": 1,
+    "top": "horse",
+    "p": 0.581
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.57
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "33391",
+   "sign": "lion",
+   "signer": 36,
+   "frames": 49,
+   "whole": {
+    "rank": 1,
+    "top": "lion",
+    "p": 0.992
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "lion",
+    "p": 0.994
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "33455",
+   "sign": "listen",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "uncle",
+    "p": 0.82
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.163
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "45908",
+   "sign": "radio",
+   "signer": 38,
+   "frames": 32,
+   "whole": {
+    "rank": 2,
+    "top": "tree",
+    "p": 0.521
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "radio",
+    "p": 0.36
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "28583",
+   "sign": "icecream",
+   "signer": 36,
+   "frames": 36,
+   "whole": {
+    "rank": 1,
+    "top": "icecream",
+    "p": 0.784
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "icecream",
+    "p": 0.29
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "34087",
+   "sign": "loud",
+   "signer": 38,
+   "frames": 29,
+   "whole": {
+    "rank": 1,
+    "top": "loud",
+    "p": 0.752
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "loud",
+    "p": 0.752
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "39952",
+   "sign": "open",
+   "signer": 38,
+   "frames": 36,
+   "whole": {
+    "rank": 1,
+    "top": "open",
+    "p": 0.356
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "open",
+    "p": 0.356
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "54296",
+   "sign": "stairs",
+   "signer": 38,
+   "frames": 42,
+   "whole": {
+    "rank": 1,
+    "top": "stairs",
+    "p": 0.945
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "stairs",
+    "p": 0.931
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "accepted"
+    ]
+   }
+  },
+  {
+   "id": "54955",
+   "sign": "store",
+   "signer": 38,
+   "frames": 43,
+   "whole": {
+    "rank": 5,
+    "top": "home",
+    "p": 0.222
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "lion",
+    "p": 0.602
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "55804",
+   "sign": "sun",
+   "signer": 38,
+   "frames": 47,
+   "whole": {
+    "rank": 1,
+    "top": "sun",
+    "p": 0.796
+   },
+   "no_lips": {
+    "rank": 1,
+    "top": "sun",
+    "p": 0.796
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "19049",
+   "sign": "empty",
+   "signer": 38,
+   "frames": 34,
+   "whole": {
+    "rank": null,
+    "top": "drop",
+    "p": 0.213
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "drop",
+    "p": 0.213
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "39840",
+   "sign": "on",
+   "signer": 36,
+   "frames": 48,
+   "whole": {
+    "rank": null,
+    "top": "close",
+    "p": 0.632
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "dirty",
+    "p": 0.445
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  },
+  {
+   "id": "11285",
+   "sign": "closet",
+   "signer": 38,
+   "frames": 37,
+   "whole": {
+    "rank": null,
+    "top": "penny",
+    "p": 0.145
+   },
+   "no_lips": {
+    "rank": null,
+    "top": "penny",
+    "p": 0.145
+   },
+   "live": {
+    "segments": 1,
+    "rank": null,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "24548",
+   "sign": "gift",
+   "signer": 38,
+   "frames": 37,
+   "whole": {
+    "rank": 1,
+    "top": "gift",
+    "p": 0.261
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "fast",
+    "p": 0.28
+   },
+   "live": {
+    "segments": 1,
+    "rank": 1,
+    "statuses": [
+     "unrecognized"
+    ]
+   }
+  },
+  {
+   "id": "32094",
+   "sign": "lamp",
+   "signer": 38,
+   "frames": 38,
+   "whole": {
+    "rank": 2,
+    "top": "balloon",
+    "p": 0.323
+   },
+   "no_lips": {
+    "rank": 2,
+    "top": "shower",
+    "p": 0.772
+   },
+   "live": {
+    "segments": 1,
+    "rank": 2,
+    "statuses": [
+     "uncertain"
+    ]
+   }
+  }
+ ]
+}

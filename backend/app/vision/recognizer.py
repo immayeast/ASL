@@ -270,7 +270,10 @@ class DemoFixtureRecognizer(Recognizer):
 
 
 def build_recognizers(settings: Settings, demo_scenario: str | None = None) -> dict[str, Recognizer]:
+    from .sign_model import SignTransformerRecognizer
+
     recs: dict[str, Recognizer] = {
+        "sign_transformer": SignTransformerRecognizer(settings, load_vocabulary(str(settings.vocabulary_path))),
         "landmark_classifier": LandmarkClassifierRecognizer(settings),
         "gesture_pretrained": GesturePretrainedRecognizer(settings),
     }

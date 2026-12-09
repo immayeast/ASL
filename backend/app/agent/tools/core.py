@@ -45,7 +45,7 @@ class RunContext:
         if method != "auto":
             return method
         status = self.method_status()
-        order = ["landmark_classifier", "gesture_pretrained"]
+        order = ["sign_transformer", "landmark_classifier", "gesture_pretrained"]
         if self.state.demo_scenario and "demo_fixture" in status:
             order = ["demo_fixture"]
         for m in order:
@@ -157,7 +157,7 @@ def inspect_segment(rc: RunContext, a: InspectSegmentIn) -> InspectSegmentOut:
 
 # ------------------------------------------------------------------ run_recognition
 class RunRecognitionIn(BaseModel):
-    method: Literal["auto", "landmark_classifier", "gesture_pretrained", "demo_fixture"] = "auto"
+    method: Literal["auto", "sign_transformer", "landmark_classifier", "gesture_pretrained", "demo_fixture"] = "auto"
     mirrored: bool = Field(default=False, description="Mirror horizontally (for left-hand-dominant signers).")
     sampling: Literal["uniform", "dense"] = Field(default="uniform", description="'dense' adds landmark detections on more frames first.")
 
